@@ -46,16 +46,19 @@
         # Claim identity / claim TTL.
         agent: dsh
         ttl: 5m
-        # OPTIONAL per-role operating cap, per repository. Default null =
-        # unlimited: every ready card is dispatched, one subagent per task, so
-        # the number of workers equals the current ready-task count. Configure
-        # an object only for load-shedding, for example { coder: 5 } caps coder
-        # workers while every other role stays unlimited; { queen: 0 } disables
-        # the queen role. Roles not listed stay unlimited.
-        # The real ceiling is DSH's subagent.maxActiveSubagents (profile) and the
-        # model provider's rate limits; capacity rejections are queued and
-        # retried, never dropped. Token cost grows linearly with concurrency.
-        roleConcurrency: null
+        # Per-role LIVE-worker limits, per repository. Default five workers per
+        # role; 0 pauses a role (its ready cards stay on the board). These are
+        # the config defaults/fallbacks — each repository can persist its own
+        # limits in <repo>/.hive/limits.json (written by the panel's limit
+        # control, hot-reloaded on mtime change, and safe to commit).
+        # Repository overrides may also be given here with absolute-path keys:
+        #   "/abs/repo": { coder: 3 }
+        # Unlisted roles fall back to defaultRoleConcurrency below.
+        roleConcurrency:
+          coder: 5
+          tester: 5
+        # Fallback live-worker limit for roles not listed in roleConcurrency.
+        defaultRoleConcurrency: 5
         # Delay (ms) before retrying queued cards when DSH subagent capacity is
         # exhausted (ACTIVATION_LIMIT_REACHED).
         capacityRetryMs: 2000

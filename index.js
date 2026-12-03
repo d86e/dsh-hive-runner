@@ -19,9 +19,10 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 
 import { createCommands } from './lib/commands.js';
-import { normalizeRepoKey, resolveConfig, roleCap } from './lib/config.js';
+import { normalizeRepoKey, resolveConfig } from './lib/config.js';
 import { discoverRepos } from './lib/discover.js';
 import { createHiveRunnerRoute } from './lib/http.js';
+import { RepoLimits } from './lib/limits.js';
 import { drainQueue } from './lib/queue.js';
 import { createRoundRunner } from './lib/round.js';
 import { HiveSupervisor } from './lib/supervisor.js';
@@ -37,7 +38,17 @@ export const inject = ['tools', 'shell', 'subagents'];
 export function apply(ctx, config = {}) {
   const resolved = resolveConfig(config);
   const commands = createCommands({ ctx, config: resolved });
-  const runner = createRoundRunner({ ctx, config: resolved, commands });
+  const limits = new RepoLimits({
+    roleConcurrency: resolved.roleConcurrency,
+    repoRoleConcurrency: resolved.repoRoleConcurrency,
+    defaultRoleConcurrency: resolved.defaultRoleConcurrency,
+  });
+  const runner = createRoundRunner({
+    ctx,
+    config: resolved,
+    commands,
+    limitFor: (repo, role) => limits.limitFor(repo, role),
+  });
 
   const supervisor = new HiveSupervisor({
     repos: resolved.repos,
@@ -47,6 +58,9 @@ export function apply(ctx, config = {}) {
     maxConcurrentRepos: resolved.maxConcurrentRepos,
     maxConsecutiveFailures: resolved.maxConsecutiveFailures,
     roleConcurrency: resolved.roleConcurrency,
+    repoRoleConcurrency: resolved.repoRoleConcurrency,
+    defaultRoleConcurrency: resolved.defaultRoleConcurrency,
+    limits,
     capacityRetryMs: resolved.capacityRetryMs,
     autoDiscover: resolved.autoDiscover,
     discoverIntervalMs: resolved.discoverIntervalMs,
@@ -89,10 +103,10 @@ export function apply(ctx, config = {}) {
   ctx.tools.register(defineTool({
     name: 'hive_run_round',
     description:
-      'Run one Hive round now in one repository: fetch every ready card and run one DSH subagent per card '
-      + '(optionally limited by config.roleConcurrency), verify the commit and the card acceptance, then record '
-      + 'done or fail. DSH subagent capacity rejections stay queued and are retried, not dropped. '
-      + 'Returns per-card results and backlog as JSON. The resident supervisor runs these rounds on its own schedule.',
+      'Run one Hive round now in one repository: fetch every ready card and run card workers bounded by the '
+      + 'effective per-role limits (config + <repo>/.hive/limits.json), verify the commit and the card acceptance, '
+      + 'then record done or fail. DSH subagent capacity rejections stay queued and are retried, not dropped. '
+      + 'Returns per-card results and per-role state as JSON. The resident supervisor runs these rounds on its own schedule.',
     parameters: {
       repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
       ttl: { type: 'string', description: 'Claim TTL, for example 5m.' },
@@ -106,6 +120,8 @@ export function apply(ctx, config = {}) {
       const cards = await runner.listReady(repo, { signal, session });
       const outcome = await drainQueue({
         queue: cards.map((card) => ({ role: card.role, card, claimed: false })),
+        roleNames: limits.rolesFor(repo, cards.map((card) => card.role)),
+        limitFor: (role) => limits.limitFor(repo, role),
         runCard: (item) => runner.runCard({
           repo,
           card: item.card,
@@ -116,7 +132,6 @@ export function apply(ctx, config = {}) {
           agent: args.agent,
           ttl: args.ttl,
         }),
-        roleCap: (role) => roleCap(resolved.roleConcurrency, role),
         capacityRetryMs: resolved.capacityRetryMs,
         signal,
       });
@@ -124,7 +139,7 @@ export function apply(ctx, config = {}) {
       return JSON.stringify({
         repo,
         results: outcome.results,
-        backlog: outcome.backlog,
+        state: outcome.state,
         queued: outcome.queue.length,
       }, null, 2);
     },

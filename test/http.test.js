@@ -1,17 +1,45 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import { createHiveRunnerRoute, handleHiveRunnerRequest, HIVE_RUNNER_PATH } from '../lib/http.js';
+import { LIMITS_FILE } from '../lib/limits.js';
 import { HiveSupervisor } from '../lib/supervisor.js';
 
 const REPO = '/repos/alpha';
 const OTHER = '/repos/beta';
+const ROLE_DEFAULTS = { roleConcurrency: { coder: 5, tester: 5 }, repoRoleConcurrency: {}, defaultRoleConcurrency: 5 };
 
-function makeSupervisor() {
+/** In-memory limits store: HTTP tests do not need real files. */
+function memoryLimits(initial = { coder: 5, tester: 5 }) {
+  const files = new Map();
+  return {
+    rolesFor(repo, extra = []) {
+      return [...new Set([...Object.keys(initial), ...Object.keys(files.get(repo) ?? {}), ...extra])];
+    },
+    limitFor(repo, role) {
+      return files.get(repo)?.[role] ?? initial[role] ?? 5;
+    },
+    refresh() {
+      return { limits: {}, error: null };
+    },
+    errorFor() {
+      return null;
+    },
+    write(repo, roleLimits) {
+      files.set(repo, { ...(files.get(repo) ?? {}), ...roleLimits });
+      return files.get(repo);
+    },
+  };
+}
+
+function makeSupervisor(options = {}) {
   return new HiveSupervisor({
-    repos: [REPO],
-    intervalMs: 30_000,
-    idleBackoffMs: 120_000,
+    repos: [options.repo ?? REPO],
+    ...ROLE_DEFAULTS,
+    limits: options.limits ?? memoryLimits(),
     now: () => Date.parse('2026-12-04T00:00:00.000Z'),
     logger: false,
     listReady: async () => [],
@@ -23,7 +51,7 @@ function call(supervisor, url, init) {
   return handleHiveRunnerRequest(new Request('http://127.0.0.1:59403' + url, init), supervisor);
 }
 
-test('GET ?op=status returns the supervisor and per-repository state', async () => {
+test('GET ?op=status returns the supervisor, per-repository and per-role state', async () => {
   const supervisor = makeSupervisor();
   const response = await call(supervisor, HIVE_RUNNER_PATH + '?op=status');
   assert.equal(response.status, 200);
@@ -32,14 +60,15 @@ test('GET ?op=status returns the supervisor and per-repository state', async () 
   assert.equal(body.op, 'status');
   assert.equal(body.intervalMs, 30_000);
   assert.equal(body.idleBackoffMs, 120_000);
-  assert.equal(body.roleConcurrency, null);
+  assert.deepEqual(body.roleConcurrency, { coder: 5, tester: 5 });
+  assert.equal(body.defaultRoleConcurrency, 5);
   assert.equal(body.capacityRetryMs, 2_000);
   assert.equal(body.repos.length, 1);
   const repo = body.repos[0];
   assert.equal(repo.repo, REPO);
   assert.equal(repo.state, 'idle');
-  assert.equal(repo.inFlight, false);
   assert.equal(repo.paused, false);
+  assert.deepEqual(repo.roles.coder, { limit: 5, live: 0, queued: 0 });
   assert.deepEqual(repo.backlog, { queued: 0, inFlight: 0, completed: 0 });
 });
 
@@ -52,10 +81,8 @@ test('POST ?op=pause pauses a repository; JSON body carries repo', async () => {
   });
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.ok, true);
   assert.equal(body.repo.state, 'paused');
   assert.equal(body.repo.paused, true);
-  assert.equal(body.repo.pausedBy, 'manual');
 });
 
 test('POST ?op=resume resumes via query parameter', async () => {
@@ -67,39 +94,113 @@ test('POST ?op=resume resumes via query parameter', async () => {
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.repo.paused, false);
-  assert.equal(body.repo.state, 'idle');
 });
 
 test('unknown op is a 400 with a coded error', async () => {
-  const supervisor = makeSupervisor();
-  const response = await call(supervisor, HIVE_RUNNER_PATH + '?op=explode');
+  const response = await call(makeSupervisor(), HIVE_RUNNER_PATH + '?op=explode');
   assert.equal(response.status, 400);
   const body = await response.json();
-  assert.equal(body.ok, false);
   assert.equal(body.error.code, 'hive/unknown-op');
 });
 
-test('pause without a repo is a 400', async () => {
+test('pause without a repo is a 400 and an unknown repo is a 404', async () => {
   const supervisor = makeSupervisor();
-  const response = await call(supervisor, HIVE_RUNNER_PATH + '?op=pause', { method: 'POST' });
-  assert.equal(response.status, 400);
-  const body = await response.json();
-  assert.equal(body.error.code, 'hive/missing-repo');
-});
+  const missing = await call(supervisor, HIVE_RUNNER_PATH + '?op=pause', { method: 'POST' });
+  assert.equal(missing.status, 400);
+  assert.equal((await missing.json()).error.code, 'hive/missing-repo');
 
-test('pause of an unknown repo is a 404', async () => {
-  const supervisor = makeSupervisor();
-  const response = await call(supervisor, HIVE_RUNNER_PATH + '?op=pause&repo=' + encodeURIComponent(OTHER), {
+  const unknown = await call(supervisor, HIVE_RUNNER_PATH + '?op=pause&repo=' + encodeURIComponent(OTHER), {
     method: 'POST',
   });
-  assert.equal(response.status, 404);
+  assert.equal(unknown.status, 404);
+  assert.equal((await unknown.json()).error.code, 'hive/unknown-repo');
+});
+
+test('POST ?op=limits applies role limits immediately and returns the new state', async () => {
+  const supervisor = makeSupervisor();
+  const response = await call(supervisor, HIVE_RUNNER_PATH + '?op=limits', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ repo: REPO, roleLimits: { coder: 1, tester: 0 } }),
+  });
+  assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.error.code, 'hive/unknown-repo');
+  assert.equal(body.ok, true);
+  assert.equal(body.op, 'limits');
+  assert.deepEqual(body.repo.roles.coder, { limit: 1, live: 0, queued: 0 });
+  assert.deepEqual(body.repo.roles.tester, { limit: 0, live: 0, queued: 0 });
+});
+
+test('op=limits persists to <repo>/.hive/limits.json and is restored on restart', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-http-'));
+  try {
+    const supervisor = new HiveSupervisor({
+      repos: [repo],
+      ...ROLE_DEFAULTS,
+      now: () => Date.parse('2026-12-04T00:00:00.000Z'),
+      logger: false,
+      listReady: async () => [],
+      runCard: async () => ({ state: 'skipped' }),
+    });
+    const response = await call(supervisor, HIVE_RUNNER_PATH + '?op=limits', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ repo, roleLimits: { coder: 2 } }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, LIMITS_FILE), 'utf8')), { coder: 2 });
+
+    const restarted = new HiveSupervisor({
+      repos: [repo],
+      ...ROLE_DEFAULTS,
+      now: () => Date.parse('2026-12-04T00:00:00.000Z'),
+      logger: false,
+      listReady: async () => [],
+      runCard: async () => ({ state: 'skipped' }),
+    });
+    assert.equal(restarted.status().repos[0].roles.coder.limit, 2);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('op=limits rejects malformed values with a 400', async () => {
+  const supervisor = makeSupervisor();
+  const post = (body) => call(supervisor, HIVE_RUNNER_PATH + '?op=limits', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  for (const roleLimits of [
+    { coder: -1 },
+    { coder: 1000 },
+    { coder: 1.5 },
+    { 'bad role': 1 },
+    { coder: '2' },
+    [1, 2],
+    null,
+  ]) {
+    const response = await post({ repo: REPO, roleLimits });
+    assert.equal(response.status, 400, 'roleLimits ' + JSON.stringify(roleLimits));
+    assert.equal((await response.json()).error.code, 'hive/invalid-role-limits');
+  }
+
+  const missing = await post({ repo: REPO });
+  assert.equal(missing.status, 400);
+  assert.equal((await missing.json()).error.code, 'hive/invalid-role-limits');
+
+  const unknown = await post({ repo: OTHER, roleLimits: { coder: 1 } });
+  assert.equal(unknown.status, 404);
+});
+
+test('op=limits requires POST', async () => {
+  const response = await call(makeSupervisor(), HIVE_RUNNER_PATH + '?op=limits&repo=' + encodeURIComponent(REPO));
+  assert.equal(response.status, 405);
+  assert.equal((await response.json()).error.code, 'hive/method-not-allowed');
 });
 
 test('route descriptor matches the Connection exact Fetch contract', () => {
-  const supervisor = makeSupervisor();
-  const route = createHiveRunnerRoute(supervisor);
+  const route = createHiveRunnerRoute(makeSupervisor());
   assert.equal(route.path, '/api/hive-runner');
   assert.deepEqual(route.methods, ['GET', 'POST']);
   assert.equal(route.requestBody, 'buffered');

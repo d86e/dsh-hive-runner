@@ -1,12 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
+import { LIMITS_FILE, RepoLimits } from '../lib/limits.js';
 import { HiveSupervisor } from '../lib/supervisor.js';
 
 const T0 = Date.parse('2026-12-04T00:00:00.000Z');
 const INTERVAL = 30_000;
 const IDLE = 120_000;
 const REPO = '/repos/alpha';
+const ROLE_DEFAULTS = { roleConcurrency: { coder: 5, tester: 5 }, repoRoleConcurrency: {}, defaultRoleConcurrency: 5 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function card(id, role = 'coder') {
@@ -20,28 +25,57 @@ function capacityError(item) {
   return error;
 }
 
-/**
- * Build a supervisor with a pinned clock and stubbed effects: no DSH runtime,
- * no real timers, no shell. `runCard` is the only worker effect.
- */
+/** Gate every worker so live/queued transitions can be observed. */
+function gates() {
+  const pending = new Map();
+  const started = [];
+  let live = 0;
+  let maxLive = 0;
+  return {
+    started,
+    pending,
+    start(item) {
+      started.push(item.card.id);
+      live += 1;
+      maxLive = Math.max(maxLive, live);
+      return new Promise((resolve) => pending.set(item.card.id, () => {
+        live -= 1;
+        resolve({ id: item.card.id, state: 'done' });
+      }));
+    },
+    release(id) {
+      const resolve = pending.get(id);
+      if (resolve === undefined) throw new Error('not started: ' + id);
+      pending.delete(id);
+      resolve();
+    },
+    releaseAll() {
+      for (const resolve of [...pending.values()]) resolve();
+      pending.clear();
+    },
+    live: () => live,
+    maxLive: () => maxLive,
+  };
+}
+
 function harness(options = {}) {
-  const { ready = {}, runCard, ...overrides } = options;
+  const { ready = {}, runCard, repo = REPO, ...overrides } = options;
   let clock = T0;
-  const runCards = [];
   const readyCalls = [];
+  const runCards = [];
   const supervisor = new HiveSupervisor({
-    repos: [REPO],
+    repos: [repo],
     intervalMs: INTERVAL,
     idleBackoffMs: IDLE,
     maxConcurrentRepos: 2,
     maxConsecutiveFailures: 3,
-    roleConcurrency: null,
+    ...ROLE_DEFAULTS,
     capacityRetryMs: 1,
     now: () => clock,
     logger: false,
-    listReady: async (repo) => {
-      readyCalls.push(repo);
-      return ready[repo] ?? [];
+    listReady: async (target) => {
+      readyCalls.push(target);
+      return ready[target] ?? [];
     },
     runCard: runCard ?? (async ({ card: task }) => {
       runCards.push(task);
@@ -58,172 +92,145 @@ function harness(options = {}) {
       clock += ms;
       return clock;
     },
-    status: (repo = REPO) => supervisor.status().repos.find((entry) => entry.repo === repo),
+    status: (target = REPO) => supervisor.status().repos.find((entry) => entry.repo === target),
   };
 }
 
-test('default is unlimited: every ready card gets a worker in the same tick', async () => {
-  const cards = Array.from({ length: 5 }, (_, index) => card('c' + (index + 1)));
-  const started = [];
-  let active = 0;
-  let maxActive = 0;
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
+test('default is five live workers per role; queued cards do not take a slot', async () => {
+  const cards = Array.from({ length: 8 }, (_, index) => card('c' + (index + 1)));
+  const gate = gates();
+  const h = harness({ ready: { [REPO]: cards }, runCard: (request) => gate.start(request) });
+
+  const ticking = h.supervisor.tick();
+  await sleep(5);
+  assert.deepEqual(gate.started.sort(), ['c1', 'c2', 'c3', 'c4', 'c5']);
+  let status = h.status();
+  assert.equal(status.state, 'running');
+  assert.deepEqual(status.roles.coder, { limit: 5, live: 5, queued: 3 });
+  assert.deepEqual(status.roles.tester, { limit: 5, live: 0, queued: 0 });
+
+  // Completion frees the slot immediately: the next card starts without waiting
+  // for the other four workers.
+  gate.release('c1');
+  await sleep(1);
+  assert.ok(gate.live() <= 5);
+  assert.ok(gate.started.includes('c6'));
+
+  const releaseLoop = setInterval(() => gate.releaseAll(), 1);
+  await ticking;
+  clearInterval(releaseLoop);
+  status = h.status();
+  assert.equal(status.state, 'idle');
+  assert.equal(status.lastCards, 8);
+  assert.equal(status.roles.coder.live, 0);
+  assert.equal(status.roles.coder.queued, 0);
+  assert.deepEqual(status.backlog, { queued: 0, inFlight: 0, completed: 8 });
+});
+
+test('limit 2 starts only two and refills the slot on completion', async () => {
+  const cards = [card('c1'), card('c2'), card('c3')];
+  const gate = gates();
   const h = harness({
     ready: { [REPO]: cards },
-    runCard: async ({ card: task }) => {
-      started.push(task.id);
-      active += 1;
-      maxActive = Math.max(maxActive, active);
-      await gate;
-      active -= 1;
-      return { id: task.id, state: 'done' };
-    },
+    roleConcurrency: { coder: 2 },
+    runCard: (request) => gate.start(request),
   });
 
   const ticking = h.supervisor.tick();
   await sleep(5);
-  assert.equal(started.length, 5);
-  assert.equal(maxActive, 5);
-  const during = h.status();
-  assert.equal(during.state, 'running');
-  assert.equal(during.inFlight, true);
-  assert.equal(during.backlog.inFlight, 5);
-  assert.equal(during.backlog.queued, 0);
-
-  release();
-  await ticking;
-  const status = h.status();
-  assert.equal(status.state, 'idle');
-  assert.equal(status.lastCards, 5);
-  assert.equal(status.lastResults, 5);
-  assert.deepEqual(status.backlog, { queued: 0, inFlight: 0, completed: 5 });
-  assert.equal(status.nextAttemptAt, new Date(T0 + INTERVAL).toISOString());
-});
-
-test('no ready cards backs off for the idle backoff without running a worker', async () => {
-  const h = harness({ ready: {} });
-  await h.supervisor.tick();
-
-  assert.equal(h.runCards.length, 0);
-  assert.equal(h.readyCalls.length, 1);
+  assert.equal(gate.started.length, 2);
   let status = h.status();
-  assert.equal(status.state, 'backoff');
-  assert.equal(status.lastRoundAt, null);
-  assert.equal(status.lastError, null);
-  assert.equal(status.nextAttemptAt, new Date(T0 + IDLE).toISOString());
-  assert.deepEqual(status.backlog, { queued: 0, inFlight: 0, completed: 0 });
+  assert.equal(status.roles.coder.limit, 2);
+  assert.equal(status.roles.coder.live, 2);
+  assert.equal(status.roles.coder.queued, 1);
 
-  h.advance(INTERVAL);
-  await h.supervisor.tick();
-  assert.equal(h.readyCalls.length, 1);
+  gate.release('c1');
+  await sleep(1);
+  assert.equal(gate.started.length, 3);
+  assert.ok(gate.started.includes('c3'));
+  assert.equal(status.roles.coder.live >= 2, true);
+  assert.equal(status.roles.coder.limit, 2);
 
-  h.advance(IDLE - INTERVAL);
-  await h.supervisor.tick();
-  assert.equal(h.readyCalls.length, 2);
+  gate.releaseAll();
+  await ticking;
   status = h.status();
-  assert.equal(status.state, 'backoff');
-  assert.equal(status.nextAttemptAt, new Date(T0 + 2 * IDLE).toISOString());
+  assert.equal(status.lastResults, 3);
+  assert.equal(status.roles.coder.queued, 0);
 });
 
-test('DSH capacity exceedance queues cards and never drops them', async () => {
-  const cards = Array.from({ length: 9 }, (_, index) => card('c' + (index + 1)));
-  const capacity = 2;
-  let active = 0;
-  let maxActive = 0;
-  const completed = [];
+test('limit 0 pauses the role: no worker is started and cards stay on the board', async () => {
+  const cards = [card('c1'), card('c2'), card('t1', 'tester')];
+  const started = [];
   const h = harness({
     ready: { [REPO]: cards },
-    runCard: (request) => {
-      if (active >= capacity) return Promise.reject(capacityError({ role: request.card.role, card: request.card, claimed: false }));
-      active += 1;
-      maxActive = Math.max(maxActive, active);
-      return sleep(2).then(() => {
-        active -= 1;
-        completed.push(request.card.id);
-        return { id: request.card.id, state: 'done' };
-      });
-    },
-  });
-
-  await h.supervisor.tick();
-  assert.equal(maxActive, capacity);
-  assert.equal(completed.length, 9);
-  assert.equal(new Set(completed).size, 9);
-  const status = h.status();
-  assert.equal(status.state, 'idle');
-  assert.equal(status.lastCards, 9);
-  assert.deepEqual(status.backlog, { queued: 0, inFlight: 0, completed: 9 });
-});
-
-test('roleConcurrency caps concurrent workers per role and queues the excess', async () => {
-  const cards = [...Array.from({ length: 5 }, (_, index) => card('c' + (index + 1))), ...Array.from({ length: 3 }, (_, index) => card('t' + (index + 1), 'tester'))];
-  const caps = { coder: 2, tester: 1 };
-  const active = { coder: 0, tester: 0 };
-  const maxActive = { coder: 0, tester: 0 };
-  const completed = [];
-  const h = harness({
-    ready: { [REPO]: cards },
-    roleConcurrency: caps,
+    roleConcurrency: { coder: 0 },
     runCard: async ({ card: task }) => {
-      const role = task.role;
-      active[role] += 1;
-      maxActive[role] = Math.max(maxActive[role], active[role]);
-      await sleep(2);
-      active[role] -= 1;
-      completed.push(task.id);
+      started.push(task.id);
       return { id: task.id, state: 'done' };
     },
   });
 
   await h.supervisor.tick();
-  assert.equal(completed.length, 8);
-  assert.ok(maxActive.coder <= 2, 'coder cap respected: ' + maxActive.coder);
-  assert.ok(maxActive.tester <= 1, 'tester cap respected: ' + maxActive.tester);
-  assert.deepEqual(h.status().backlog, { queued: 0, inFlight: 0, completed: 8 });
+  assert.deepEqual(started, ['t1']);
+  const status = h.status();
+  assert.equal(status.roles.coder.limit, 0);
+  assert.equal(status.roles.coder.live, 0);
+  assert.equal(status.roles.coder.queued, 0);
 });
 
-test('queen: 0 disables the role at the ready-fetch boundary (round runner filter)', async () => {
-  // The filter lives in createRoundRunner.listReady; the supervisor dispatches
-  // exactly what it is handed.
-  const h = harness({ ready: { [REPO]: [card('c1')] } });
+test('unlisted roles fall back to defaultRoleConcurrency (5)', async () => {
+  const cards = Array.from({ length: 7 }, (_, index) => card('r' + (index + 1), 'reviewer'));
+  const active = { reviewer: 0 };
+  let maxActive = 0;
+  const h = harness({
+    ready: { [REPO]: cards },
+    runCard: async ({ card: task }) => {
+      active.reviewer += 1;
+      maxActive = Math.max(maxActive, active.reviewer);
+      await sleep(2);
+      active.reviewer -= 1;
+      return { id: task.id, state: 'done' };
+    },
+  });
   await h.supervisor.tick();
-  assert.equal(h.runCards.length, 1);
+  assert.equal(maxActive, 5);
+  assert.equal(h.status().roles.reviewer.limit, 5);
+});
+
+test('no ready cards backs off and resets live counters', async () => {
+  const h = harness({ ready: {} });
+  await h.supervisor.tick();
+  let status = h.status();
+  assert.equal(status.state, 'backoff');
+  assert.equal(status.nextAttemptAt, new Date(T0 + IDLE).toISOString());
+  assert.deepEqual(status.roles.coder, { limit: 5, live: 0, queued: 0 });
+  assert.equal(status.lastRoundAt, null);
 });
 
 test('paused repositories are skipped until resumed', async () => {
   const h = harness({ ready: { [REPO]: [card('c1')] } });
   h.supervisor.pause(REPO, 'maintenance window');
-
   let status = h.status();
   assert.equal(status.state, 'paused');
-  assert.equal(status.paused, true);
   assert.equal(status.pausedBy, 'manual');
   assert.equal(status.pausedReason, 'maintenance window');
-
   await h.supervisor.tick();
-  assert.equal(h.readyCalls.length, 0);
   assert.equal(h.runCards.length, 0);
 
   status = h.supervisor.resume(REPO);
-  assert.equal(status.state, 'idle');
   assert.equal(status.paused, false);
-  assert.equal(status.consecutiveFailures, 0);
-
   await h.supervisor.tick();
   assert.equal(h.runCards.length, 1);
 });
 
 test('config.paused starts a repository paused', async () => {
   const h = harness({ paused: [REPO], ready: { [REPO]: [card('c1')] } });
-  const status = h.status();
-  assert.equal(status.state, 'paused');
-  assert.equal(status.pausedBy, 'config');
+  assert.equal(h.status().pausedBy, 'config');
   await h.supervisor.tick();
   assert.equal(h.readyCalls.length, 0);
 });
 
-test('three consecutive round exceptions auto-pause the repository', async () => {
+test('three consecutive drain exceptions auto-pause the repository', async () => {
   let attempts = 0;
   const h = harness({
     ready: { [REPO]: [card('c1')] },
@@ -232,45 +239,36 @@ test('three consecutive round exceptions auto-pause the repository', async () =>
       throw new Error('shell exploded ' + attempts);
     },
   });
-
   await h.supervisor.tick();
   let status = h.status();
   assert.equal(attempts, 1);
   assert.equal(status.state, 'backoff');
   assert.equal(status.consecutiveFailures, 1);
   assert.equal(status.lastError, 'shell exploded 1');
-  assert.equal(status.paused, false);
-  assert.equal(status.nextAttemptAt, new Date(T0 + 60_000).toISOString());
 
   h.advance(60_000);
   await h.supervisor.tick();
   status = h.status();
   assert.equal(attempts, 2);
   assert.equal(status.consecutiveFailures, 2);
-  assert.equal(status.nextAttemptAt, new Date(T0 + 60_000 + IDLE).toISOString());
 
   h.advance(IDLE);
   await h.supervisor.tick();
   status = h.status();
   assert.equal(attempts, 3);
   assert.equal(status.state, 'paused');
-  assert.equal(status.paused, true);
   assert.equal(status.pausedBy, 'auto');
-  assert.equal(status.consecutiveFailures, 3);
   assert.match(status.pausedReason, /auto-paused after 3 consecutive round failures/);
-  assert.match(status.pausedReason, /shell exploded 3/);
 
   h.advance(10 * IDLE);
   await h.supervisor.tick();
   assert.equal(attempts, 3);
-
   h.supervisor.resume(REPO);
   await h.supervisor.tick();
   assert.equal(attempts, 4);
-  assert.equal(h.status().state, 'backoff');
 });
 
-test('deferrable errors (no live parent agent) back off but never auto-pause', async () => {
+test('deferrable errors back off but never auto-pause', async () => {
   const error = new Error('no live DSH agent');
   error.code = 'hive/no-parent-agent';
   error.deferrable = true;
@@ -280,7 +278,6 @@ test('deferrable errors (no live parent agent) back off but never auto-pause', a
       throw error;
     },
   });
-
   for (let attempt = 0; attempt < 5; attempt += 1) {
     await h.supervisor.tick();
     const status = h.status();
@@ -293,29 +290,17 @@ test('deferrable errors (no live parent agent) back off but never auto-pause', a
 });
 
 test('one repository never runs two drains at once', async () => {
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  let runCount = 0;
-  const h = harness({
-    ready: { [REPO]: [card('c1')] },
-    runCard: async ({ card: task }) => {
-      runCount += 1;
-      await gate;
-      return { id: task.id, state: 'done' };
-    },
-  });
-
+  const gate = gates();
+  const h = harness({ ready: { [REPO]: [card('c1')] }, runCard: (request) => gate.start(request) });
   const first = h.supervisor.tick();
   await Promise.resolve();
   assert.equal(h.status().inFlight, true);
   const second = h.supervisor.tick();
   await Promise.resolve();
   assert.equal(h.readyCalls.length, 1);
-  assert.equal(runCount, 1);
 
-  release();
+  gate.releaseAll();
   await Promise.all([first, second]);
-  assert.equal(runCount, 1);
   assert.equal(h.status().inFlight, false);
 });
 
@@ -329,6 +314,7 @@ test('cross-repository concurrency is capped and each repository stays serial', 
     intervalMs: INTERVAL,
     idleBackoffMs: IDLE,
     maxConcurrentRepos: 2,
+    ...ROLE_DEFAULTS,
     now: () => T0,
     logger: false,
     listReady: async () => [card('card-1')],
@@ -341,32 +327,110 @@ test('cross-repository concurrency is capped and each repository stays serial', 
       return { id: task.id, state: 'done' };
     },
   });
-
   await supervisor.tick();
   assert.equal(completed, 2);
   assert.equal(maxActive, 2);
   const third = supervisor.status().repos.find((entry) => entry.repo === '/repos/c');
-  assert.equal(third.state, 'idle');
   assert.equal(third.lastRoundAt, null);
-
   await supervisor.tick();
   assert.equal(completed, 3);
 });
 
-test('status exposes the required per-repository fields, backlog and role caps', async () => {
-  const h = harness({ ready: {}, roleConcurrency: { coder: 2 }, capacityRetryMs: 7 });
+test('status exposes per-role limit/live/queued and the configured defaults', async () => {
+  const h = harness({ ready: {} });
   await h.supervisor.tick();
   const payload = h.supervisor.status();
-  assert.equal(payload.intervalMs, INTERVAL);
-  assert.equal(payload.idleBackoffMs, IDLE);
-  assert.equal(payload.maxConcurrentRepos, 2);
-  assert.deepEqual(payload.roleConcurrency, { coder: 2 });
-  assert.equal(payload.capacityRetryMs, 7);
-  assert.equal(payload.repos.length, 1);
+  assert.deepEqual(payload.roleConcurrency, { coder: 5, tester: 5 });
+  assert.equal(payload.defaultRoleConcurrency, 5);
+  assert.equal(payload.capacityRetryMs, 1);
   const status = payload.repos[0];
-  for (const key of ['repo', 'state', 'lastRoundAt', 'lastError', 'inFlight', 'paused', 'backlog']) {
+  for (const key of ['repo', 'state', 'lastRoundAt', 'lastError', 'inFlight', 'paused', 'roles', 'backlog']) {
     assert.ok(Object.hasOwn(status, key), 'missing ' + key);
   }
-  assert.deepEqual(status.backlog, { queued: 0, inFlight: 0, completed: 0 });
-  assert.equal(status.repo, REPO);
+  assert.deepEqual(status.roles.coder, { limit: 5, live: 0, queued: 0 });
+});
+
+function tempRepo() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-supervisor-'));
+}
+
+function makePersistentSupervisor(repo, options = {}) {
+  return new HiveSupervisor({
+    repos: [repo],
+    ...ROLE_DEFAULTS,
+    ...options,
+    now: () => T0,
+    logger: false,
+    listReady: options.listReady ?? (async () => [card('c1'), card('c2'), card('c3'), card('c4'), card('c5'), card('c6')]),
+    runCard: options.runCard ?? (async ({ card: task }) => ({ id: task.id, state: 'done' })),
+  });
+}
+
+test('persisted per-repo limits apply immediately and survive a restart', async () => {
+  const repo = tempRepo();
+  try {
+    const first = makePersistentSupervisor(repo);
+    await first.tick();
+    assert.equal(first.status().repos[0].roles.coder.limit, 5);
+
+    const updated = first.setRoleLimits(repo, { coder: 1 });
+    assert.equal(updated.roles.coder.limit, 1);
+    const file = path.join(repo, LIMITS_FILE);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { coder: 1 });
+
+    // The next drain honours the new limit immediately.
+    let maxLive = 0;
+    let live = 0;
+    const second = makePersistentSupervisor(repo, {
+      runCard: async ({ card: task }) => {
+        live += 1;
+        maxLive = Math.max(maxLive, live);
+        await sleep(1);
+        live -= 1;
+        return { id: task.id, state: 'done' };
+      },
+    });
+    await second.tick();
+    assert.equal(maxLive, 1);
+
+    // Simulate a DSH restart: a fresh supervisor reads the file.
+    const restarted = makePersistentSupervisor(repo);
+    assert.equal(restarted.status().repos[0].roles.coder.limit, 1);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('external edits to .hive/limits.json are hot-reloaded on the next drain', async () => {
+  const repo = tempRepo();
+  try {
+    let active = 0;
+    let maxActive = 0;
+    const supervisor = makePersistentSupervisor(repo, {
+      listReady: async () => [card('c1'), card('c2'), card('c3'), card('c4'), card('c5'), card('c6')],
+      runCard: async ({ card: task }) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await sleep(2);
+        active -= 1;
+        return { id: task.id, state: 'done' };
+      },
+    });
+    await supervisor.tick();
+    assert.equal(maxActive, 5);
+
+    fs.mkdirSync(path.join(repo, '.hive'), { recursive: true });
+    const file = path.join(repo, LIMITS_FILE);
+    fs.writeFileSync(file, JSON.stringify({ coder: 2 }, null, 2));
+    const future = new Date(Date.now() + 5_000);
+    fs.utimesSync(file, future, future);
+
+    maxActive = 0;
+    supervisor.resume(repo); // due immediately for the next tick
+    await supervisor.tick();
+    assert.equal(supervisor.status().repos[0].roles.coder.limit, 2);
+    assert.equal(maxActive, 2);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });

@@ -89,8 +89,16 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
   return { ctx, starts, disposed: () => disposed };
 }
 
-function baseConfig(roleConcurrency = null) {
-  return { provider: 'spawn', parentSession: null, roleConcurrency, agent: 'dsh', ttl: '5m' };
+function baseConfig(roleConcurrency = { coder: 5, tester: 5 }) {
+  return {
+    provider: 'spawn',
+    parentSession: null,
+    roleConcurrency,
+    repoRoleConcurrency: {},
+    defaultRoleConcurrency: 5,
+    agent: 'dsh',
+    ttl: '5m',
+  };
 }
 
 test('listReady returns every ready card by default and filters disabled roles', async () => {

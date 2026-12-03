@@ -26,27 +26,28 @@ test('the plugin never spawns processes directly (no node:child_process / execFi
   }
 });
 
-test('the supervisor and the observability route are wired in the plugin entry', () => {
+test('the supervisor, limits store and observability route are wired in the plugin entry', () => {
   const source = read('index.js');
   assert.match(source, /export const inject = \['tools', 'shell', 'subagents'\]/);
   assert.match(source, /new HiveSupervisor\(/);
+  assert.match(source, /new RepoLimits\(/);
   assert.match(source, /ctx\.provide\('hiveSupervisor', supervisor\)/);
   assert.match(source, /ctx\.effect\(\(\) => \{\s*supervisor\.start\(\);/);
   assert.match(source, /ctx\.inject\(\['connection'\]/);
   assert.match(source, /hive_run_round/);
   assert.match(source, /hive_supervisor_status/);
   assert.match(source, /drainQueue\(\{/);
-  assert.match(source, /listReady: runner.listReady/);
-  assert.match(source, /runCard: runner.runCard/);
+  assert.match(source, /limitFor: \(repo, role\) => limits\.limitFor/);
   const http = read('lib/http.js');
   assert.match(http, /\/api\/hive-runner/);
   assert.match(http, /methods: \['GET', 'POST'\]/);
   assert.match(http, /requestBody: 'buffered'/);
+  assert.match(http, /op === 'limits'/);
 });
 
-test('cordis.patch.yml documents the defaults for repos, interval, paused and role caps', () => {
+test('cordis.patch.yml documents the finite defaults for repos, interval, paused and role limits', () => {
   const patch = read('cordis.patch.yml');
-  for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:', 'roleConcurrency:', 'capacityRetryMs:']) {
+  for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:', 'roleConcurrency:', 'defaultRoleConcurrency:', 'capacityRetryMs:']) {
     assert.ok(patch.includes(key), 'missing ' + key);
   }
   assert.match(patch, /repos: \[\]/);
@@ -55,11 +56,28 @@ test('cordis.patch.yml documents the defaults for repos, interval, paused and ro
   assert.match(patch, /maxConcurrentRepos: 2/);
   assert.match(patch, /maxConsecutiveFailures: 3/);
   assert.match(patch, /paused: \[\]/);
-  // Default concurrency is unlimited; no hard-coded per-role numbers.
-  assert.match(patch, /roleConcurrency: null/);
+  assert.match(patch, /roleConcurrency:\n\s+coder: 5\n\s+tester: 5/);
+  assert.match(patch, /defaultRoleConcurrency: 5/);
   assert.match(patch, /capacityRetryMs: 2000/);
-  assert.doesNotMatch(patch, /coder: 30/);
-  assert.match(patch, /#/);
   assert.match(patch, /- id: hive-runner/);
   assert.match(patch, /name: dsh-hive-runner/);
+});
+
+test('user READMEs stay user-facing: protocol details live in docs/DESIGN.md', () => {
+  for (const file of ['README.md', 'README.zh-CN.md']) {
+    const readme = read(file);
+    // Internal wiring must not leak into user documentation.
+    assert.equal(readme.includes('/api/hive-runner'), false, file + ' exposes the route');
+    assert.equal(readme.includes('op='), false, file + ' exposes query ops');
+    assert.equal(readme.includes('curl '), false, file + ' exposes raw HTTP calls');
+    assert.equal(readme.includes('backlog'), false, file + ' exposes internal status shape');
+    // The user-facing story must still be present.
+    assert.match(readme, /5/);
+    assert.match(readme, /\.hive\/limits\.json/);
+    assert.match(readme, /默认 5|default 5|five/i);
+  }
+  const design = read('docs/DESIGN.md');
+  for (const needle of ['/api/hive-runner', 'op=status', 'op=limits', 'roleLimits', 'backlog']) {
+    assert.ok(design.includes(needle), 'DESIGN.md missing ' + needle);
+  }
 });

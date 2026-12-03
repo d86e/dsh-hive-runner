@@ -2,11 +2,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { normalizeRepoKey, resolveConfig, roleCap } from '../lib/config.js';
+import {
+  DEFAULT_DEFAULT_ROLE_CONCURRENCY,
+  DEFAULT_ROLE_CONCURRENCY,
+  normalizeRepoKey,
+  resolveConfig,
+  roleLimitForRepo,
+  roleNamesForRepo,
+} from '../lib/config.js';
 
 const REPO = path.resolve('/repos/alpha');
+const OTHER = path.resolve('/repos/beta');
 
-test('defaults match the documented supervisor timing', () => {
+test('defaults match the documented supervisor configuration', () => {
   const config = resolveConfig({});
   assert.deepEqual(config.repos, []);
   assert.equal(config.intervalMs, 30_000);
@@ -15,7 +23,12 @@ test('defaults match the documented supervisor timing', () => {
   assert.equal(config.maxConsecutiveFailures, 3);
   assert.equal(config.autoDiscover, false);
   assert.deepEqual(config.paused, []);
-  assert.equal(config.roleConcurrency, null);
+  // Five live workers per role by default.
+  assert.deepEqual(config.roleConcurrency, { coder: 5, tester: 5 });
+  assert.deepEqual(config.roleConcurrency, DEFAULT_ROLE_CONCURRENCY);
+  assert.equal(config.defaultRoleConcurrency, 5);
+  assert.equal(config.defaultRoleConcurrency, DEFAULT_DEFAULT_ROLE_CONCURRENCY);
+  assert.deepEqual(config.repoRoleConcurrency, {});
   assert.equal(config.capacityRetryMs, 2_000);
   assert.equal(config.agent, 'dsh');
   assert.equal(config.ttl, '5m');
@@ -24,22 +37,55 @@ test('defaults match the documented supervisor timing', () => {
   assert.equal(config.gitBin, 'git');
 });
 
-test('roleConcurrency is optional: null = unlimited, object = per-role caps', () => {
-  assert.equal(resolveConfig({}).roleConcurrency, null);
-  assert.equal(resolveConfig({ roleConcurrency: null }).roleConcurrency, null);
+test('roleConcurrency supports global role caps and absolute-repo overrides', () => {
+  const config = resolveConfig({
+    roleConcurrency: {
+      coder: 9,
+      tester: 0,
+      queen: 3,
+      [OTHER]: { coder: 1, queen: 0 },
+    },
+  });
+  // Global caps are merged over the package default; unlisted roles stay out.
+  assert.deepEqual(config.roleConcurrency, { coder: 9, tester: 0, queen: 3 });
+  assert.deepEqual(config.repoRoleConcurrency, { [OTHER]: { coder: 1, queen: 0 } });
 
-  const caps = resolveConfig({ roleConcurrency: { coder: 5, queen: 0 } });
-  assert.deepEqual(caps.roleConcurrency, { coder: 5, queen: 0 });
-  // Unlisted roles stay unlimited; explicit 0 disables a role.
-  assert.equal(roleCap(caps.roleConcurrency, 'coder'), 5);
-  assert.equal(roleCap(caps.roleConcurrency, 'tester'), Infinity);
-  assert.equal(roleCap(caps.roleConcurrency, 'queen'), 0);
-  assert.equal(roleCap(null, 'coder'), Infinity);
+  // Repo override > global role entry > defaultRoleConcurrency.
+  assert.equal(roleLimitForRepo(config, OTHER, 'coder'), 1);
+  assert.equal(roleLimitForRepo(config, OTHER, 'queen'), 0);
+  assert.equal(roleLimitForRepo(config, OTHER, 'tester'), 0);
+  assert.equal(roleLimitForRepo(config, OTHER, 'reviewer'), 5); // fallback default
+  assert.equal(roleLimitForRepo(config, REPO, 'coder'), 9);
+  assert.equal(roleLimitForRepo(config, REPO, 'queen'), 3);
+  assert.equal(roleLimitForRepo(config, REPO, 'reviewer'), 5);
+});
 
-  assert.throws(() => resolveConfig({ roleConcurrency: { coder: -1 } }), /0\.\.1000/);
-  assert.throws(() => resolveConfig({ roleConcurrency: { coder: 1.5 } }), /integer/);
-  assert.throws(() => resolveConfig({ roleConcurrency: { 'bad role': 1 } }), /must match/);
-  assert.throws(() => resolveConfig({ roleConcurrency: [1, 2] }), /object|array/);
+test('defaultRoleConcurrency is the finite fallback for unlisted roles', () => {
+  const config = resolveConfig({ roleConcurrency: { coder: 2 }, defaultRoleConcurrency: 3 });
+  assert.equal(roleLimitForRepo(config, REPO, 'coder'), 2);
+  assert.equal(roleLimitForRepo(config, REPO, 'reviewer'), 3);
+  assert.equal(roleLimitForRepo(resolveConfig({}), REPO, 'reviewer'), 5);
+});
+
+test('roleConcurrency and defaultRoleConcurrency are validated', () => {
+  for (const value of [{ coder: -1 }, { coder: 1.5 }, { coder: 1000 }, { coder: '2' }]) {
+    assert.throws(() => resolveConfig({ roleConcurrency: value }), /integer in 0\.\.999/);
+  }
+  assert.throws(() => resolveConfig({ roleConcurrency: { 'bad role': 1 } }), /role name or an absolute repository path/);
+  assert.throws(() => resolveConfig({ roleConcurrency: { 'relative/repo': {} } }), /role name or an absolute repository path/);
+  assert.throws(() => resolveConfig({ roleConcurrency: [1, 2] }), /roleConcurrency must be/);
+  assert.throws(() => resolveConfig({ roleConcurrency: { [REPO]: { coder: -1 } } }), /integer in 0\.\.999/);
+  assert.throws(() => resolveConfig({ roleConcurrency: { [REPO]: 5 } }), /must be an object/);
+  assert.throws(() => resolveConfig({ defaultRoleConcurrency: -1 }), /defaultRoleConcurrency/);
+  assert.throws(() => resolveConfig({ defaultRoleConcurrency: 1000 }), /defaultRoleConcurrency/);
+});
+
+test('roleNamesForRepo merges global roles, repo override keys and observed roles', () => {
+  const config = resolveConfig({
+    roleConcurrency: { coder: 2, [REPO]: { reviewer: 1 } },
+  });
+  assert.deepEqual(roleNamesForRepo(config, REPO).sort(), ['coder', 'reviewer', 'tester']);
+  assert.deepEqual(roleNamesForRepo(config, REPO, ['queen']).sort(), ['coder', 'queen', 'reviewer', 'tester']);
 });
 
 test('repositories and paused entries must be absolute and are de-duplicated', () => {
