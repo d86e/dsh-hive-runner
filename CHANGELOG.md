@@ -43,3 +43,7 @@ iterations of the plugin before this repository was published.
 - Card rounds run as DSH subagents through the harness instead of child processes.
 - Role limits are read from the panel's persisted file first, then plugin config, then
   the per-role defaults.
+
+### Published
+
+- npm: `dsh-hive-runner@0.6.0` on 2026-12-04.
