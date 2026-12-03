@@ -1,0 +1,27 @@
+{
+  "name": "dsh-hive-runner",
+  "version": "0.1.0",
+  "description": "DSH host plugin for Hive: run a round of agent work from inside the harness.",
+  "type": "module",
+  "main": "./index.js",
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "keywords": [
+    "dsh-plugin",
+    "hive",
+    "agents",
+    "swarm"
+  ],
+  "license": "MIT"
+}

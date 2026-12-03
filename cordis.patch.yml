@@ -1,0 +1,5 @@
+# dsh-hive-runner — DSH host half: a tool that starts one Hive round.
+- insert:
+    - id: hive-runner
+      name: dsh-hive-runner
+      config: {}
