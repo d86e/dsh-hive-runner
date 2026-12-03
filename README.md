@@ -107,10 +107,19 @@ the same repository.
 
 ## Install
 
-```bash
-dsh plugin --profile desktop add /path/to/dsh-hive-runner
-# restart DSH, configure repositories, then use the Hive panel Runner tab
-```
+Install into the profile that boots the DSH host where the supervisor should run.
+The **desktop** profile is managed by the DSH Desktop app, so
+`dsh plugin --profile desktop ...` refuses to edit it; edit it by hand:
+
+1. In `~/.dsh/profiles/desktop/package.json`, add
+   `"dsh-hive-runner": "link:/path/to/dsh-hive-runner"` to `dependencies` and
+   `"dsh-hive-runner"` to `dsh.profile.bundles`.
+2. Run `cd ~/.dsh/profiles/desktop && pnpm install`.
+3. Add your repositories to the `hive-runner` entry in that profile's
+   `cordis.patch.yml`, restart DSH, and open the Hive panel Runner tab.
+
+For a CLI profile such as `web`, `dsh plugin --profile web add /path/to/dsh-hive-runner`
+also works; check that `dsh.profile.bundles` lists `dsh-hive-runner`.
 
 ## Internal documentation
 

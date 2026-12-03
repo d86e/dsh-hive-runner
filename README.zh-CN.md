@@ -65,10 +65,18 @@ supervisor 活在 DSH 宿主进程里（不在浏览器 tab 里）：关掉面�
 
 ## 安装
 
-```bash
-dsh plugin --profile desktop add /path/to/dsh-hive-runner
-# 重启 DSH，配置仓库，然后使用 Hive 面板的 Runner 标签页
-```
+装到启动目标 DSH 宿主所用的 profile 里。**desktop** profile 由 DSH Desktop 应用
+管理，`dsh plugin --profile desktop ...` 会拒绝修改，需要手动编辑：
+
+1. 在 `~/.dsh/profiles/desktop/package.json` 的 `dependencies` 里加
+   `"dsh-hive-runner": "link:/path/to/dsh-hive-runner"`，并在
+   `dsh.profile.bundles` 里加 `"dsh-hive-runner"`。
+2. 执行 `cd ~/.dsh/profiles/desktop && pnpm install`。
+3. 在该 profile 的 `cordis.patch.yml` 的 `hive-runner` 条目里配置仓库，
+   重启 DSH，打开 Hive 面板的 Runner 标签页。
+
+CLI profile（例如 `web`）也可以用 `dsh plugin --profile web add /path/to/dsh-hive-runner`，
+确认 `dsh.profile.bundles` 里列出了 `dsh-hive-runner`。
 
 ## 内部文档
 
