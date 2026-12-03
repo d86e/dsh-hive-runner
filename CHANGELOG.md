@@ -7,6 +7,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.6.3] - 2026-12-04
+
+### Added
+
+- Every card attempt now leaves a last-run record at
+  `<repo>/.hive/runs/<cardId>.json` (`cardId`, `agent`, `startedAt`,
+  `endedAt`, `status: running|done|failed`, optional `exitCode`/`commit`, and
+  the worker `output`). The record is written as `running` when the attempt
+  starts and overwritten with the terminal state for done, failed, guard-denied
+  and exceptional endings; only the most recent attempt is kept.
+- `output` stores the smaller of the worker's last 200 lines and its last
+  32 KiB of UTF-8, so a chatty worker cannot grow the file without bound.
+- Run records are observability only: an unwritable repository never fails a
+  card (the write error is swallowed).
+
+### Fixed
+
+- A failed verification with no worker text now keeps the verdict as the run
+  record's output instead of storing a blank line.
+
 ## [0.6.2] - 2026-12-04
 
 ### Fixed

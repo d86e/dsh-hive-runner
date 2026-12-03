@@ -1,6 +1,6 @@
 # dsh-hive-runner — protocol specification
 
-Status: 0.6.2, verified against DSH 0.2.2-rc.5.
+Status: 0.6.3, verified against DSH 0.2.2-rc.5.
 
 This document is normative for the host contract of the plugin. It is written for
 maintainers: user documentation is [README.md](README.md) and
@@ -199,6 +199,13 @@ Per card:
    card is neither done nor failed and no auto-pause counts.
 5. Done verification requires HEAD to have moved and the merge-on-commit hook to still be
    present; leases for the scope are best-effort released after done or fail.
+6. Every attempt writes `<repo>/.hive/runs/<cardId>.json`: `running` when the attempt
+   starts, then the terminal state for done, failed, guard-denied and exceptional
+   endings. The record carries `cardId`, `agent`, `startedAt`, `endedAt`, `status`,
+   optional `exitCode`/`commit`, and `output` (the smaller of the worker's last 200
+   lines and its last 32 KiB of UTF-8). The file is overwritten per attempt, so only
+   the most recent run is kept; read failures and write failures are ignored by the
+   round and never change the card verdict.
 
 The supervisor reads the Hive mode every round: in freeze mode only fix cards are
 dispatched, other ready cards stay on the board and are reported through `mode`,

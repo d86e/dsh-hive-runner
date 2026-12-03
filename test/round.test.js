@@ -544,3 +544,122 @@ test('a warning-free completed worker still passes normally', async () => {
   const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
   assert.equal(result.state, 'done');
 });
+
+// ── last-run records (.hive/runs/<cardId>.json) ────────────────────────────
+
+function tempRunRepo() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-runs-round-'));
+}
+
+function readRun(repo, id) {
+  return JSON.parse(fs.readFileSync(path.join(repo, '.hive', 'runs', id + '.json'), 'utf8'));
+}
+
+test('a done card writes the last-run record with the worker output and commit', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx({
+      startResult: {
+        stopReason: 'completed',
+        output: [{ type: 'text', text: 'final answer' }],
+        diagnostic: 'provider note',
+      },
+    });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.cardId, 'c1');
+    assert.equal(stored.agent, 'dsh');
+    assert.equal(stored.status, 'done');
+    assert.equal(stored.exitCode, 0);
+    assert.equal(stored.commit, AFTER);
+    assert.match(stored.output, /final answer/);
+    assert.match(stored.output, /provider note/);
+    assert.equal(Number.isNaN(Date.parse(stored.startedAt)), false);
+    assert.equal(Number.isNaN(Date.parse(stored.endedAt)), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a failed card writes a failed last-run record with the failure output', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands({ heads: [BEFORE] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'failed');
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.status, 'failed');
+    assert.equal(stored.exitCode, 1);
+    assert.match(stored.output, /no commit produced/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a card that throws while running still writes a failed last-run record', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx({ startThrows: new Error('activation exploded') });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    await assert.rejects(runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } }));
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.status, 'failed');
+    assert.match(stored.output, /activation exploded/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a guard denial writes a failed last-run record with the holder output', async () => {
+  const repo = tempRunRepo();
+  try {
+    const withScope = { ...card('c1'), scope: ['src/a.ts'] };
+    const { commands } = makeCommands({
+      shown: withScope,
+      guardResult: { exitCode: 2, stdout: '', stderr: 'hive: src/a.ts — other-agent holds it, 4m left (task-x)' },
+    });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    await runner.runCard({ repo, card: withScope, parent: { id: 'parent-1' } });
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.status, 'failed');
+    assert.equal(stored.exitCode, 2);
+    assert.match(stored.output, /other-agent holds it/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the attempt starts as running and only the latest record survives', async () => {
+  const repo = tempRunRepo();
+  try {
+    const writes = [];
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx();
+    const runner = createRoundRunner({
+      ctx,
+      config: baseConfig(),
+      commands,
+      checkHook: () => {},
+      writeRun: (target, value) => writes.push({ target, value: { ...value } }),
+    });
+    await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(writes[0].value.status, 'running');
+    assert.equal(writes[0].target, repo);
+    assert.equal(writes.at(-1).value.status, 'done');
+
+    // A real second attempt overwrites the same file instead of appending.
+    const realRunner = makeRunner({ ctx, config: baseConfig(), commands });
+    await realRunner.runCard({ repo, card: card('c2'), parent: { id: 'parent-1' } });
+    await realRunner.runCard({ repo, card: card('c2'), parent: { id: 'parent-1' } });
+    assert.deepEqual(fs.readdirSync(path.join(repo, '.hive', 'runs')).filter((name) => name.startsWith('c2')), ['c2.json']);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
