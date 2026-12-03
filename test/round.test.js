@@ -69,7 +69,12 @@ function makeCommands(overrides = {}) {
       },
       async guard(repo, paths, options) {
         calls.push(['guard', paths, options]);
-        return overrides.guardResult ?? { exitCode: 0, stdout: 'guarded', stderr: '' };
+        if (typeof overrides.guardResult === 'function') return overrides.guardResult(repo, paths, options);
+        return overrides.guardResult ?? {
+          exitCode: 0,
+          stdout: JSON.stringify({ granted: true, agent: 'dsh', keys: paths, collapsed: false, ttl: '5m00s', overlaps: [] }),
+          stderr: '',
+        };
       },
       async release(repo, paths, options) {
         calls.push(['release', paths, options]);
@@ -81,6 +86,7 @@ function makeCommands(overrides = {}) {
       },
       async recall(repo, query, options) {
         calls.push(['recall', query, options]);
+        if (typeof overrides.recall === 'function') return overrides.recall(repo, query, options);
         return overrides.lessons ?? [];
       },
       async mode() {
@@ -94,6 +100,7 @@ function makeCommands(overrides = {}) {
 function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, startThrows } = {}) {
   const starts = [];
   const envs = [];
+  const instances = [];
   let disposed = 0;
   const subagents = {
     getProvider(name) {
@@ -102,6 +109,7 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
     async startActivation(request) {
       starts.push(request);
       envs.push(process.env.HIVE_AGENT);
+      instances.push(process.env.HIVE_INSTANCE);
       if (startThrows !== undefined) throw startThrows;
       return {
         childId: 'child-1',
@@ -124,7 +132,7 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
       return undefined;
     },
   };
-  return { ctx, starts, envs, disposed: () => disposed };
+  return { ctx, starts, envs, instances, disposed: () => disposed };
 }
 
 function baseConfig(roleConcurrency = { coder: 5, tester: 5 }) {
@@ -177,8 +185,8 @@ test('a completed subagent with a new commit records done', async () => {
   assert.equal(starts[0].delivery, 'caller');
   assert.match(starts[0].prompt[0].text, /Do c1/);
   assert.equal(disposed(), 1);
-  assert.ok(calls.some(([name, id]) => name === 'claim' && id === 'c1'));
-  assert.ok(calls.some(([name, id, options]) => name === 'done' && id === 'c1' && options.sha === AFTER && options.verdict === 'pass'));
+  assert.ok(calls.some(([name, id, options]) => name === 'claim' && id === 'c1' && options.instance === 'c1'));
+  assert.ok(calls.some(([name, id, options]) => name === 'done' && id === 'c1' && options.sha === AFTER && options.verdict === 'pass' && options.instance === 'c1'));
 });
 
 test('no commit produced records fail instead of done', async () => {
@@ -357,52 +365,68 @@ test('renderPrompt carries scope, acceptance and the no-done rule', () => {
   assert.match(prompt, /previous attempt broke/);
   assert.match(prompt, /Do not run hive-tasks done; the runner records it\./);
 });
-test('prompt carries the mandatory merge-on-commit and hive-consensus rules', () => {
+test('prompt carries the announcement and merge-on-commit rules and no exclusive-lease wording', () => {
   const prompt = renderPrompt(card('card-9'));
   for (const needle of [
     'hive guard',
     'resource:',
+    'overlaps',
+    'Keep working',
+    'do not stop',
+    'merge-on-commit',
     'hive release',
-    'hive recall',
     'hive lesson add',
     'hive learn',
     '--no-verify',
     '--amend',
     'update-ref',
     'git reset',
-    'git checkout',
-    'merge-on-commit',
     'conflict markers',
-    'HIVE_AGENT',
-    'HIVE_AGENT is not set',
-    'lease enforcement skipped',
+    'BOTH sides',
+    'hive-tasks done',
   ]) {
     assert.ok(prompt.includes(needle), 'prompt missing ' + needle);
   }
+  for (const banned of ['exits 2', 'lease enforcement skipped', 'HIVE_AGENT is not set', 'held by', 'NEVER bypass it']) {
+    assert.equal(prompt.includes(banned), false, 'prompt still contains ' + banned);
+  }
+  assert.equal(/\blease\b/i.test(prompt), false, 'prompt must not describe exclusive leases');
   const withAgent = renderPrompt(card('card-9'), [], 'dsh');
-  assert.match(withAgent, /HIVE_AGENT=dsh/);
+  assert.match(withAgent, /--agent dsh/);
+  assert.match(withAgent, /claim identity/);
 });
 
-test('a guard denial fails the card with holder info and never starts a worker', async () => {
+test('another agent already announced the scope: the worker starts, the card completes and overlaps are logged', async () => {
+  const overlap = { key: 'src/a.ts', agent: 'agent-B', task: 'card-2', expiresAt: '2026-12-04T07:00:00.000Z' };
   const withScope = { ...card('c1'), scope: ['src/a.ts'] };
-  const { commands, calls } = makeCommands({
+  const logs = [];
+  const { commands } = makeCommands({
     shown: withScope,
-    guardResult: { exitCode: 2, stdout: '', stderr: 'hive: src/a.ts — other-agent holds it, 4m left (task-x)' },
+    guardResult: {
+      exitCode: 0,
+      stdout: JSON.stringify({ granted: true, agent: 'dsh', keys: ['src/a.ts'], collapsed: false, ttl: '5m00s', overlaps: [overlap] }),
+      stderr: '',
+    },
   });
   const { ctx, starts } = makeCtx();
-  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({
+    ctx,
+    config: baseConfig(),
+    commands,
+    log: (level, message) => logs.push([level, message]),
+  });
 
   const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
 
-  assert.equal(result.state, 'failed');
-  assert.match(result.reason, /guard denied/);
-  assert.match(result.reason, /other-agent holds it/);
-  assert.equal(starts.length, 0, 'denied guard must not start a subagent');
-  assert.ok(calls.some(([name, id, options]) => name === 'fail' && id === 'c1' && /other-agent holds it/.test(options.reason)));
-  assert.equal(calls.some(([name]) => name === 'done'), false);
+  assert.deepEqual(result, { id: 'c1', state: 'done', sha: AFTER });
+  assert.equal(starts.length, 1, 'an advisory overlap must never block the worker');
+  assert.ok(
+    logs.some(([level, message]) => level === 'info' && /overlaps: agent-B/.test(message)),
+    'the overlap agent must be logged',
+  );
 });
 
-test('guard success runs the worker and releases the leases afterwards', async () => {
+test('guard announces the scope, then the worker runs and releases the announcements afterwards', async () => {
   const withScope = { ...card('c1'), scope: ['src/a.ts', 'resource:port:3000'] };
   const { commands, calls } = makeCommands({ shown: withScope });
   const { ctx, starts } = makeCtx();
@@ -413,11 +437,13 @@ test('guard success runs the worker and releases the leases afterwards', async (
   assert.equal(result.state, 'done');
   assert.equal(starts.length, 1);
   const guardCall = calls.find(([name]) => name === 'guard');
-  assert.deepEqual(guardCall[1], ['src/a.ts', 'resource:port:3000']);
-  assert.equal(guardCall[2].agent, 'dsh', 'guard must use the same identity as claim');
+  assert.deepEqual(guardCall[1], ['src/a.ts', 'resource:port:3000'], 'resource: entries are announced too');
+  assert.equal(guardCall[2].agent, 'dsh', 'guard must use the same agent identity as claim');
+  assert.equal(guardCall[2].instance, 'c1', 'guard carries the per-card HIVE_INSTANCE');
   const releaseCall = calls.find(([name]) => name === 'release');
   assert.deepEqual(releaseCall[1], ['src/a.ts', 'resource:port:3000']);
   assert.equal(releaseCall[2].agent, 'dsh');
+  assert.equal(releaseCall[2].instance, 'c1', "release clears this card's announcements");
 });
 
 test('recalled lessons are injected into the worker prompt', async () => {
@@ -447,74 +473,78 @@ test('a normal commit with the merge-on-commit hook present passes verification'
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
-test('a guard denial by our own claim identity is allowed and renewed, not failed', async () => {
-  const withScope = { ...card('c1'), scope: ['README.md'] };
+test('an unexpected non-zero hive guard is logged and the worker still starts', async () => {
+  const withScope = { ...card('c1'), scope: ['src/a.ts'] };
+  const logs = [];
   const { commands, calls } = makeCommands({
     shown: withScope,
-    guardResult: {
-      exitCode: 2,
-      stdout: '',
-      stderr: 'hive: README.md — dsh holds it, 5m00s left (readme-4a53)',
-    },
+    guardResult: { exitCode: 2, stdout: '', stderr: 'hive: unexpected CLI problem' },
   });
   const { ctx, starts } = makeCtx();
-  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({
+    ctx,
+    config: baseConfig(),
+    commands,
+    log: (level, message) => logs.push([level, message]),
+  });
 
   const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
 
-  assert.equal(result.state, 'done');
-  assert.equal(starts.length, 1, 'self-held leases must not block the worker');
-  assert.ok(calls.some(([name, paths, options]) => name === 'renew'
-    && paths.join(',') === 'README.md' && options.agent === 'dsh'));
+  assert.equal(result.state, 'done', 'a guard CLI problem must never fail the card');
+  assert.equal(starts.length, 1, 'the worker must still be started');
   assert.equal(calls.some(([name]) => name === 'fail'), false);
-  assert.deepEqual(calls.find(([name]) => name === 'guard')[2].agent, 'dsh');
+  assert.ok(logs.some(([level, message]) => level === 'warn' && /guard exited 2/.test(message)), 'the guard problem must be logged');
 });
 
-test('a guard denial by another identity still fails the card', async () => {
-  const withScope = { ...card('c1'), scope: ['README.md'] };
-  const { commands, calls } = makeCommands({
-    shown: withScope,
-    guardResult: {
-      exitCode: 2,
-      stdout: '',
-      stderr: 'hive: README.md — someone-else holds it, 5m00s left (readme-4a53)',
-    },
-  });
-  const { ctx, starts } = makeCtx();
-  const runner = makeRunner({ ctx, config: baseConfig(), commands });
-
-  const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
-
-  assert.equal(result.state, 'failed');
-  assert.match(result.reason, /someone-else holds it/);
-  assert.equal(starts.length, 0);
-  assert.ok(calls.some(([name, id, options]) => name === 'fail' && id === 'c1' && /someone-else holds it/.test(options.reason)));
+test('empty or invalid guard JSON means no overlaps and never fails the card', async () => {
+  const withScope = { ...card('c1'), scope: ['src/a.ts'] };
+  for (const guardResult of [
+    { exitCode: 0, stdout: 'guarded\n', stderr: '' },
+    { exitCode: 0, stdout: '', stderr: '' },
+    { exitCode: 0, stdout: '{"granted":true}', stderr: '' },
+  ]) {
+    const { commands } = makeCommands({ shown: withScope, guardResult });
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.equal(starts.length, 1);
+  }
 });
 
-test('the prompt tells the worker to reuse the claim identity for guard', () => {
+
+
+test('the prompt tells the worker to use the claim identity for guard', () => {
   const prompt = renderPrompt(card('card-10'), [], 'dsh');
   assert.match(prompt, /--agent dsh/);
   assert.match(prompt, /claim identity/);
 });
-test('workers run with HIVE_AGENT injected and the host value is restored', async () => {
-  const previous = process.env.HIVE_AGENT;
+
+test('workers run with the claim identity and their card instance injected, and the host env is restored', async () => {
+  const previousAgent = process.env.HIVE_AGENT;
+  const previousInstance = process.env.HIVE_INSTANCE;
   delete process.env.HIVE_AGENT;
+  delete process.env.HIVE_INSTANCE;
   try {
     const { commands } = makeCommands();
-    const { ctx, envs } = makeCtx();
+    const { ctx, envs, instances } = makeCtx();
     const runner = makeRunner({ ctx, config: baseConfig(), commands });
     const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
     assert.equal(result.state, 'done');
     assert.deepEqual(envs, ['dsh'], 'the worker activation must see HIVE_AGENT=dsh');
-    assert.equal(process.env.HIVE_AGENT, undefined, 'host env must be restored after the worker');
+    assert.deepEqual(instances, ['c1'], 'the worker activation must see its own card id as HIVE_INSTANCE');
+    assert.equal(process.env.HIVE_AGENT, undefined, 'host HIVE_AGENT must be restored after the worker');
+    assert.equal(process.env.HIVE_INSTANCE, undefined, 'host HIVE_INSTANCE must be restored after the worker');
   } finally {
-    if (previous === undefined) delete process.env.HIVE_AGENT;
-    else process.env.HIVE_AGENT = previous;
+    if (previousAgent === undefined) delete process.env.HIVE_AGENT;
+    else process.env.HIVE_AGENT = previousAgent;
+    if (previousInstance === undefined) delete process.env.HIVE_INSTANCE;
+    else process.env.HIVE_INSTANCE = previousInstance;
   }
 });
 
-test('an HIVE_AGENT hook warning is a deferrable environment error, not a card failure', async () => {
-  const { commands, calls } = makeCommands();
+test('old hook-warning text in completed worker output is no longer a deferrable error', async () => {
+  const { commands } = makeCommands();
   const { ctx } = makeCtx({
     startResult: {
       stopReason: 'completed',
@@ -522,18 +552,104 @@ test('an HIVE_AGENT hook warning is a deferrable environment error, not a card f
     },
   });
   const runner = makeRunner({ ctx, config: baseConfig(), commands });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+  assert.equal(result.state, 'done', 'hive-consensus 1.5.0 emits no such warning; stale text is ordinary output');
+});
 
-  await assert.rejects(
-    runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } }),
-    (error) => {
-      assert.equal(error.code, 'hive/no-hive-agent-env');
-      assert.equal(error.deferrable, true);
-      assert.match(error.message, /HIVE_AGENT is not set/);
-      return true;
-    },
-  );
-  assert.equal(calls.some(([name]) => name === 'done' || name === 'fail'), false,
-    'environment errors must not be recorded as card done/fail');
+// ── reading lessons (hive recall) ─────────────────────────────────────────
+
+test('every scope path and the repository root are read for lessons and the matches lead the prompt', async () => {
+  const withScope = { ...card('c1'), scope: ['src/a.ts', 'src/b.ts'] };
+  const lesson = { id: 'l1', status: 'confirmed', text: 'Prefer the focused test.' };
+  const { commands, calls } = makeCommands({
+    shown: withScope,
+    recall: (repo, query) => (query === 'src/a.ts' || query === '.' ? [lesson] : []),
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
+
+  assert.equal(result.state, 'done');
+  const queries = calls.filter(([name]) => name === 'recall').map(([, query]) => query);
+  assert.deepEqual(queries, ['src/a.ts', 'src/b.ts', '.']);
+  const prompt = starts[0].prompt[0].text;
+  assert.ok(prompt.includes('## Recalled experience (hive recall)'));
+  assert.ok(prompt.includes('Prefer the focused test.'));
+  assert.ok(prompt.indexOf('## Recalled experience (hive recall)') < prompt.indexOf('## Goal'), 'lessons lead the prompt');
+});
+
+test('a lesson written by an earlier card is read by the next card with the same scope', async () => {
+  const lessons = [];
+  const { commands } = makeCommands({
+    shownById: { c1: { ...card('c1'), scope: ['src/a.ts'] }, c2: { ...card('c2'), scope: ['src/a.ts'] } },
+    recall: (repo, query) => (query === 'src/a.ts' ? [...lessons] : []),
+    heads: [BEFORE, AFTER, BEFORE, AFTER],
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  // The first card starts with no lessons and records one before finishing.
+  await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+  assert.equal(starts[0].prompt[0].text.includes('## Recalled experience'), false);
+  lessons.push({ id: 'l1', status: 'confirmed', text: 'Reuse the existing helper.' });
+
+  // The second card on the same path reads it before it starts.
+  const second = await runner.runCard({ repo: REPO, card: card('c2'), parent: { id: 'parent-1' } });
+  assert.equal(second.state, 'done');
+  const prompt = starts[1].prompt[0].text;
+  assert.ok(prompt.includes('## Recalled experience (hive recall)'));
+  assert.ok(prompt.includes('Reuse the existing helper.'));
+  assert.ok(prompt.indexOf('Reuse the existing helper.') < prompt.indexOf('## Goal'));
+});
+
+test('a lesson read error is recorded on the run record, logged and never blocks the card', async () => {
+  const repo = tempRunRepo();
+  try {
+    const withScope = { ...card('c1'), scope: ['src/a.ts'] };
+    const logs = [];
+    const { commands } = makeCommands({
+      shown: withScope,
+      recall: () => {
+        throw new Error('hive recall exploded');
+      },
+    });
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({
+      ctx,
+      config: baseConfig(),
+      commands,
+      log: (level, message) => logs.push([level, message]),
+    });
+
+    const result = await runner.runCard({ repo, card: withScope, parent: { id: 'parent-1' } });
+
+    assert.equal(result.state, 'done', 'a lesson read failure must not block the card');
+    assert.equal(starts.length, 1);
+    assert.ok(logs.some(([level, message]) => level === 'warn' && /reading lessons failed/.test(message)));
+    const stored = readRun(repo, 'c1');
+    assert.deepEqual(stored.lessons, {
+      count: 0,
+      scopes: ['src/a.ts', '.'],
+      error: 'hive recall exploded',
+    });
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('an empty lesson read is recorded as zero lessons and does not block the card', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.deepEqual(readRun(repo, 'c1').lessons, { count: 0, scopes: ['.'] });
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test('a warning-free completed worker still passes normally', async () => {
@@ -580,6 +696,7 @@ test('a done card writes the last-run record with the worker output and commit',
     assert.equal(stored.agentName, 'agent-1', 'the done record keeps the worker name');
     assert.match(stored.output, /final answer/);
     assert.match(stored.output, /provider note/);
+    assert.deepEqual(stored.lessons, { count: 0, scopes: ['.'] }, 'every attempt records its lesson read');
     assert.equal(Number.isNaN(Date.parse(stored.startedAt)), false);
     assert.equal(Number.isNaN(Date.parse(stored.endedAt)), false);
   } finally {
@@ -624,23 +741,68 @@ test('a card that throws while running still writes a failed last-run record', a
   }
 });
 
-test('a guard denial writes a failed last-run record with the holder output', async () => {
+test('the opening running write and the terminal write carry the guard overlaps', async () => {
   const repo = tempRunRepo();
   try {
-    const withScope = { ...card('c1'), scope: ['src/a.ts'] };
+    const overlap = { key: 'src/a.ts', agent: 'agent-B', task: 'card-2', expiresAt: '2026-12-04T07:00:00.000Z' };
+    const scoped = { ...card('c1'), scope: ['src/a.ts'] };
+    const writes = [];
     const { commands } = makeCommands({
-      shown: withScope,
-      guardResult: { exitCode: 2, stdout: '', stderr: 'hive: src/a.ts — other-agent holds it, 4m left (task-x)' },
+      shownById: { c1: scoped, c2: card('c2') },
+      heads: [BEFORE, AFTER, BEFORE, AFTER],
+      guardResult: (repoPath, paths, options) => (options.taskId === 'c1'
+        ? { exitCode: 0, stdout: JSON.stringify({ granted: true, keys: paths, overlaps: [overlap] }), stderr: '' }
+        : { exitCode: 0, stdout: JSON.stringify({ granted: true, keys: paths, overlaps: [] }), stderr: '' }),
+    });
+    const { ctx } = makeCtx();
+    const runner = createRoundRunner({
+      ctx,
+      config: baseConfig(),
+      commands,
+      checkHook: () => {},
+      writeRun: (target, value) => writes.push({ target, value: { ...value } }),
+    });
+
+    await runner.runCard({ repo, card: scoped, parent: { id: 'parent-1' } });
+    assert.deepEqual(writes[0].value.overlaps, [overlap], 'the opening running write carries overlaps');
+    assert.equal(writes[0].value.status, 'running');
+    assert.deepEqual(writes.at(-1).value.overlaps, [overlap], 'the terminal write carries overlaps');
+    assert.equal(writes.at(-1).value.status, 'done');
+
+    // A second card whose guard reports nothing has no overlaps key at all.
+    const clean = await runner.runCard({ repo, card: card('c2'), parent: { id: 'parent-1' } });
+    assert.equal(clean.state, 'done');
+    const cleanWrites = writes.filter((entry) => entry.value.cardId === 'c2');
+    assert.ok(cleanWrites.length > 0);
+    for (const entry of cleanWrites) {
+      assert.equal(Object.hasOwn(entry.value, 'overlaps'), false, 'no overlaps key when none were announced');
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('two cards sharing one path: the second last-run record carries the overlap', async () => {
+  const repo = tempRunRepo();
+  try {
+    const overlap = { key: 'src/a.ts', agent: 'dsh', task: 'c1', expiresAt: '2026-12-04T07:00:00.000Z' };
+    const { commands } = makeCommands({
+      shownById: {
+        c1: { ...card('c1'), scope: ['src/a.ts'] },
+        c2: { ...card('c2'), scope: ['src/a.ts'] },
+      },
+      guardResult: (repoPath, paths, options) => (options.taskId === 'c1'
+        ? { exitCode: 0, stdout: JSON.stringify({ granted: true, keys: paths, overlaps: [] }), stderr: '' }
+        : { exitCode: 0, stdout: JSON.stringify({ granted: true, keys: paths, overlaps: [overlap] }), stderr: '' }),
     });
     const { ctx } = makeCtx();
     const runner = makeRunner({ ctx, config: baseConfig(), commands });
-    await runner.runCard({ repo, card: withScope, parent: { id: 'parent-1' } });
-    const stored = readRun(repo, 'c1');
-    assert.equal(stored.status, 'failed');
-    assert.equal(stored.exitCode, 2);
-    assert.equal(Object.hasOwn(stored, 'sessionId'), false, 'a guard denial never activated a worker');
-    assert.equal(Object.hasOwn(stored, 'agentName'), false);
-    assert.match(stored.output, /other-agent holds it/);
+
+    await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    await runner.runCard({ repo, card: card('c2'), parent: { id: 'parent-1' } });
+
+    assert.equal(Object.hasOwn(readRun(repo, 'c1'), 'overlaps'), false);
+    assert.deepEqual(readRun(repo, 'c2').overlaps, [overlap]);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -716,7 +878,7 @@ test('an in-progress card records the worker Session as soon as the activation s
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
-// ── timeout, lease expiry and heartbeat ────────────────────────────────────
+// ── timeout and heartbeat ──────────────────────────────────────────────────
 
 const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -748,43 +910,6 @@ test('a card exceeding cardTimeoutMs is aborted, failed, released and recorded',
     assert.equal(stored.status, 'failed');
     assert.match(stored.output, /timeout/);
     assert.ok(disposed() >= 1);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('an expired claim lease aborts the in-flight worker and fails the card', async () => {
-  const repo = tempRunRepo();
-  const scoped = { ...card('c1'), scope: ['src/a.ts'] };
-  try {
-    let clock = Date.now();
-    const { commands, calls } = makeCommands({ shown: scoped });
-    const { ctx } = makeCtx({ startResult: () => new Promise(() => {}) });
-    const runner = makeRunner({
-      ctx,
-      config: {
-        ...baseConfig(),
-        ttl: '1s',
-        cardTimeoutMs: 60_000,
-        leaseCheckMs: 5,
-        heartbeatIntervalMs: 60_000,
-      },
-      now: () => clock,
-      commands,
-    });
-
-    const running = runner.runCard({ repo, card: scoped, parent: { id: 'parent-1' } });
-    const active = await waitForActive(runner, repo);
-    assert.ok(active !== null, 'worker should be running');
-    clock += 5_000;
-
-    const result = await running;
-    assert.equal(result.state, 'failed');
-    assert.match(result.reason, /claim lease expired/);
-    assert.ok(calls.some(([name, id]) => name === 'fail' && id === 'c1'));
-    assert.ok(calls.some(([name]) => name === 'release'));
-    assert.equal(runner.activeRuns(repo).length, 0);
-    assert.equal(readRun(repo, 'c1').status, 'failed');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

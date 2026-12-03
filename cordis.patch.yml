@@ -43,8 +43,10 @@
         maxConsecutiveFailures: 3
         # Repositories paused at startup (absolute paths). Manual resume works.
         paused: []
-        # Claim identity / claim TTL. The TTL must outlive cardTimeoutMs below,
-        # otherwise the in-flight lease-expiry guard fails long cards first.
+        # Claim identity / claim TTL. Every card also runs its consensus calls
+        # with HIVE_INSTANCE=<card id>, so concurrent workers of this runner are
+        # distinct announcers on the board. The claim TTL never aborts a running
+        # card (cardTimeoutMs does that); raise ttl for very large queues.
         agent: dsh
         ttl: 20m
         # Per-role LIVE-worker limits, per repository. Default five workers per
@@ -64,7 +66,7 @@
         # exhausted (ACTIVATION_LIMIT_REACHED).
         capacityRetryMs: 2000
         # Hard per-card wall-clock limit (ms). At the deadline the worker is
-        # aborted, the card is recorded failed and its leases are released.
+        # aborted, the card is recorded failed and its announcements are released.
         cardTimeoutMs: 900000
         # Heartbeat: while a worker runs, watch the repository HEAD as the
         # observable output signal. No movement for heartbeatWarnMs marks the
@@ -72,9 +74,6 @@
         # poll cadence.
         heartbeatWarnMs: 300000
         heartbeatIntervalMs: 30000
-        # How often the in-flight claim lease is checked (ms). An expired claim
-        # aborts the worker, fails the card and releases the leases immediately.
-        leaseCheckMs: 1000
         # Subagent provider used to run card workers (spawn is the shipped
         # in-process fresh-child backend).
         provider: spawn

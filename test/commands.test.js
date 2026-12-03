@@ -180,7 +180,7 @@ const consensusConfig = {
 test('hive-consensus verbs are allowlisted and quoted', () => {
   assert.equal(
     buildCommand('guard', { paths: ['src/a.ts', 'resource:port:3000'], agent: 'dsh', id: 'card-1', ttl: '5m' }),
-    "hive guard 'src/a.ts' 'resource:port:3000' --agent 'dsh' --task 'card-1' --ttl '5m'",
+    "hive guard 'src/a.ts' 'resource:port:3000' --agent 'dsh' --task 'card-1' --ttl '5m' --json",
   );
   assert.equal(buildCommand('release', { paths: ['src/a.ts'], agent: 'dsh' }), "hive release 'src/a.ts' --agent 'dsh'");
   assert.equal(
@@ -194,14 +194,15 @@ test('hive-consensus verbs are allowlisted and quoted', () => {
   assert.throws(() => buildCommand('recall', { query: '' }), (error) => error.code === 'hive/invalid-argument');
 });
 
-test('guard returns raw exit codes and mode parses free/freeze', async () => {
-  const guardShell = fakeShell({ exitCode: 2, stderr: 'hive: src/a.ts — other holds it' });
+test('guard appends --json, carries the per-card instance and returns the raw result', async () => {
+  const announcement = { granted: true, agent: 'dsh', keys: ['src/a.ts'], collapsed: false, ttl: '5m00s', overlaps: [] };
+  const guardShell = fakeShell({ stdout: JSON.stringify(announcement) });
   const guardCommands = createCommands({ ctx: fakeCtx({ shell: guardShell.shell }), config: consensusConfig });
-  const denied = await guardCommands.guard('/repo', ['src/a.ts'], { taskId: 'card-1', agent: 'dsh' });
-  assert.equal(denied.exitCode, 2);
-  assert.match(denied.stderr, /other holds it/);
-  assert.match(guardShell.specs[0].command, /hive guard 'src\/a\.ts' --agent 'dsh'/);
-  assert.deepEqual(guardShell.specs[0].env, { HIVE_AGENT: 'dsh' });
+  const guarded = await guardCommands.guard('/repo', ['src/a.ts'], { taskId: 'card-1', agent: 'dsh', ttl: '5m', instance: 'card-1' });
+  assert.equal(guarded.exitCode, 0);
+  assert.deepEqual(JSON.parse(guarded.stdout), announcement);
+  assert.match(guardShell.specs[0].command, /hive guard 'src\/a\.ts' --agent 'dsh' --task 'card-1' --ttl '5m' --json$/);
+  assert.deepEqual(guardShell.specs[0].env, { HIVE_AGENT: 'dsh', HIVE_INSTANCE: 'card-1' });
 
   const modeShell = fakeShell({ stdout: 'freeze (release window, since 1m)\n' });
   const modeCommands = createCommands({ ctx: fakeCtx({ shell: modeShell.shell }), config: consensusConfig });
@@ -219,14 +220,16 @@ test('recall parses lessons and release passes quoted scope keys', async () => {
 
   const releaseShell = fakeShell({ stdout: 'released src/a.ts\n' });
   const releaseCommands = createCommands({ ctx: fakeCtx({ shell: releaseShell.shell }), config: consensusConfig });
-  await releaseCommands.release('/repo', ['src/a.ts', 'resource:port:3000'], { agent: 'dsh' });
+  await releaseCommands.release('/repo', ['src/a.ts', 'resource:port:3000'], { agent: 'dsh', instance: 'card-1' });
   assert.equal(releaseCommands.run !== undefined, true);
   assert.match(releaseShell.specs[0].command, /hive release 'src\/a\.ts' 'resource:port:3000' --agent 'dsh'/);
+  assert.deepEqual(releaseShell.specs[0].env, { HIVE_AGENT: 'dsh', HIVE_INSTANCE: 'card-1' });
 
   const renewShell = fakeShell({ stdout: 'renewed src/a.ts\n' });
   const renewCommands = createCommands({ ctx: fakeCtx({ shell: renewShell.shell }), config: consensusConfig });
-  await renewCommands.renew('/repo', ['src/a.ts'], { agent: 'dsh', ttl: '5m' });
+  await renewCommands.renew('/repo', ['src/a.ts'], { agent: 'dsh', ttl: '5m', instance: 'card-1' });
   assert.match(renewShell.specs[0].command, /hive renew 'src\/a\.ts' --agent 'dsh' --ttl '5m'/);
+  assert.equal(renewShell.specs[0].env.HIVE_INSTANCE, 'card-1');
 });
 
 test('a bare PATH bin gets an npx fallback; an absolute bin is never replaced', () => {
@@ -247,7 +250,7 @@ test('a bare PATH bin gets an npx fallback; an absolute bin is never replaced', 
     'an explicit absolute bin must never be replaced',
   );
   assert.equal(missingBinary({ exitCode: 127, stderr: '' }), true);
-  assert.equal(missingBinary({ exitCode: 2, stderr: 'lease held' }), false);
+  assert.equal(missingBinary({ exitCode: 2, stderr: 'hook failed' }), false);
 });
 
 test('a missing Hive bin is retried once through npx and the total miss carries a hint', async () => {

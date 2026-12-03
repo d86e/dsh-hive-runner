@@ -96,10 +96,10 @@ Response:
 - `state` — `idle` | `running` | `backoff` | `paused`.
 
 Every card has a hard `cardTimeoutMs` deadline (default 15 min); when it expires
-or the in-flight claim lease (checked every `leaseCheckMs`) expires, the worker is
-aborted, the card is recorded failed and its leases are released. While a worker
-runs, the repository HEAD is polled as the output signal; no movement for
-`heartbeatWarnMs` marks `heartbeat: "warn"` in status/run record.
+the worker is aborted, the card is recorded failed and its announcements are released.
+The claim TTL is observability only (`claimDeadline` in status) and never aborts a
+running card. While a worker runs, the repository HEAD is polled as the output signal;
+no movement for `heartbeatWarnMs` marks `heartbeat: "warn"` in status/run record.
 
 ### `POST ?op=pause` / `POST ?op=resume`
 
@@ -179,8 +179,8 @@ consuming the failure budget.
 | `index.js` | Cordis plugin entry: config, limits store, supervisor service/timer, Fetch route, tools |
 | `lib/supervisor.js` | Repository registry + state machine + per-repo queue/backlog/roles; exposes `setRoleLimits` |
 | `lib/queue.js` | Live-only per-role worker pools, immediate slot refill, capacity requeue, per-role state callback |
-| `lib/round.js` | One card end to end: claim → subagent activation → commit/acceptance verify → done/fail + last-run record |
-| `lib/runs.js` | `<repo>/.hive/runs/<cardId>.json` last-run records: path validation, 200-line/32-KiB output truncation, optional worker `sessionId`/`agentName`, best-effort write |
+| `lib/round.js` | One card end to end: claim → announcement/timeout guard (`hive guard` overlaps) + lesson read (`hive recall`) → subagent activation → commit/acceptance verify → done/fail + last-run record |
+| `lib/runs.js` | `<repo>/.hive/runs/<cardId>.json` last-run records: path validation, 200-line/32-KiB output truncation, optional worker `sessionId`/`agentName`, advisory `overlaps`, `lessons` read summary, best-effort write |
 | `lib/limits.js` | `<repo>/.hive/limits.json` read/write/hot-reload and precedence helpers |
 | `lib/config.js` | Config defaults/validation, role map parsing, effective-limit helpers |
 | `lib/commands.js` | Allowlisted `hive-tasks` / `git` / acceptance commands with shell quoting |
@@ -201,6 +201,7 @@ consuming the failure budget.
 ## 8. Tests
 
 `node --test test/*.test.js`. Suites: supervisor state machine and limits
-persistence/hot reload, live-only role queue, single-card round paths, config,
+persistence/hot reload, live-only role queue, single-card round paths (announcement
+overlaps, lesson reads, timeouts), config,
 HTTP protocol (including `op=limits` validation), discovery, command allowlist,
 and an architecture guard (no child processes; README protocol hygiene).

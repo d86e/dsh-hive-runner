@@ -1,6 +1,6 @@
 # dsh-hive-runner — protocol specification
 
-Status: 0.6.5, verified against DSH 0.2.2-rc.5.
+Status: 0.6.6, verified against DSH 0.2.2-rc.5.
 
 This document is normative for the host contract of the plugin. It is written for
 maintainers: user documentation is [README.md](README.md) and
@@ -196,48 +196,56 @@ A missing hook is a deferrable environment error: the repository backs off,
 
 Per card:
 
-1. `hive guard <scope...> --agent <claim identity>` co-signs the card's leases before
-   the worker starts, using the SAME identity as `hive claim` (a different identity would
-   be denied by the claim's own leases). Exit 2 with our own identity as the holder is
-   allowed and renewed; exit 2 means another agent holds the scope: that card fails with
-   the holder information and
-   no worker or commit happens.
-2. `hive recall <scope>` lessons are injected into the worker prompt (best effort).
-3. The worker prompt hard-codes the consensus rules (guard every scope entry including
-   `resource:` keys, stop and report on exit 2, never edit out of scope or drop lease
-   refs) and the commit rules (plain `git commit` only, never `--no-verify`/history
-   rewrites, resolve hook conflicts in place).
-4. Every Hive/git shell command carries `HIVE_AGENT=<claim identity>` in its environment.
-   Worker subagent activations inject that variable into the in-process worker environment
-   for their lifetime (DSH's model-facing bash tool inherits ambient env), and the worker
-   prompt requires `HIVE_AGENT` on every command, especially `git commit`. A pre-commit
-   warning that `HIVE_AGENT is not set` / lease enforcement was skipped is detected in the
-   worker output and raised as the deferrable environment error
-   `hive/no-hive-agent-env`: the repository backs off and reports `environmentError`; the
-   card is neither done nor failed and no auto-pause counts.
+1. `hive guard <scope...> --task <id> --ttl <ttl> --json` announces the card's scope
+   before the worker starts, using the claim agent and a per-card `HIVE_INSTANCE` (the
+   card id) so concurrent workers of one runner are distinct announcers. hive-consensus
+   1.5.0 announcements never block: `hive guard` always exits 0 and publishes the
+   announced paths on the board. The runner parses the JSON document's advisory
+   `overlaps` array, logs the agent names and keeps the entries on the run record. A
+   non-zero exit (an unexpected CLI problem) and malformed or empty JSON are tolerated:
+   they are logged or ignored and never fail the card.
+2. `hive recall` runs once for every scope entry and once for the repository root (query
+   `.`); the deduplicated lessons are injected at the top of the worker prompt (after
+   the title/role, before the goal) under `## Recalled experience (hive recall)`. A read
+   error is logged and recorded on the run record's `lessons.error`, and never blocks
+   the card. Writing lessons (`hive lesson add`) and reading them at the start are a
+   pair: a lesson nobody reads does not compound.
+3. The worker prompt hard-codes the consensus rules (announce every scope entry
+   including `resource:` keys; treat overlaps as information only, keep working and do
+   not shrink the scope; clear your own announcements before finishing; never delete
+   another agent's announcements) and the commit rules (plain `git commit` only, never
+   `--no-verify`/history rewrites, resolve hook conflicts in place keeping both sides).
+4. Every Hive/git shell command carries `HIVE_AGENT=<claim identity>` in its
+   environment; every per-card Hive command (`claim`, `guard`, `done`, `fail`,
+   `release`, `renew`) also carries `HIVE_INSTANCE=<card id>`. Worker subagent
+   activations inject both variables into the
+   in-process worker environment for their lifetime (DSH's model-facing bash tool
+   inherits ambient env) and restore the previous values afterwards.
 5. Done verification requires HEAD to have moved and the merge-on-commit hook to still be
-   present; leases for the scope are best-effort released after done or fail.
+   present; announcements for the scope are best-effort released after done or fail.
 6. Every attempt writes `<repo>/.hive/runs/<cardId>.json`: `running` when the attempt
-   starts, then the terminal state for done, failed, guard-denied and exceptional
-   endings. The record carries `cardId`, `agent`, `startedAt`, `endedAt`, `status`,
-   optional `exitCode`/`commit`, and `output` (the smaller of the worker's last 200
-   lines and its last 32 KiB of UTF-8). A started worker activation also adds
-   `sessionId` (the child Session id returned by `startActivation`) and `agentName`
-   (its model-facing child name); both keys are omitted when no activation was
-   accepted, for example after a guard denial, so consumers can distinguish
-   "no worker chat" from an empty value. The running record is rewritten as soon as
-   the activation is accepted, so a card that is still in progress already exposes
-   its worker Session and name. The file is overwritten per attempt, so only the
-   most recent run is kept; read failures and write failures are ignored by the
-   round and never change the card verdict. While the worker runs, the record also
-   carries `heartbeat` (`ok`/`warn`) and `lastOutputAt`, advanced when the
-   repository HEAD moves.
+   starts, a second `running` write after the lesson read (now carrying `lessons`), then
+   the terminal state for done, failed and exceptional endings. The record carries
+   `cardId`, `agent`, `startedAt`, `endedAt`, `status`, optional
+   `exitCode`/`commit`, optional `overlaps` (`[{ key, agent, task, expiresAt }]`, only
+   entries with a non-empty string agent, capped at 100, omitted when empty), `lessons`
+   (`{ count, scopes, error? }`: the number of deduplicated lessons read, the queries
+   used and the read error when one occurred), and `output` (the smaller of the
+   worker's last 200 lines and its last 32 KiB of UTF-8). A started worker activation
+   also adds `sessionId` (the child Session id returned by `startActivation`) and
+   `agentName` (its model-facing child name); both keys are omitted when no activation
+   was accepted (for example an activation that threw, or a deferrable environment
+   error), so consumers can distinguish "no worker chat" from an empty value. The
+   running record is rewritten as soon as the activation is accepted, so a card that is
+   still in progress already exposes its worker Session and name. The file is
+   overwritten per attempt, so only the most recent run is kept; read failures and
+   write failures are ignored by the round and never change the card verdict. While the
+   worker runs, the record also carries `heartbeat` (`ok`/`warn`) and
+   `lastOutputAt`, advanced when the repository HEAD moves.
 7. Every card has a hard wall-clock limit `cardTimeoutMs` (default 15 min). At the
    deadline the worker signal is aborted, the card is recorded failed with a timeout
-   reason, and the scope leases are released. While the worker is in flight the claim
-   lease is checked every `leaseCheckMs` (default 1 s); an expired claim aborts the
-   worker, records the card failed with a lease-expiry reason and releases the leases
-   immediately. A running worker whose HEAD has not moved for `heartbeatWarnMs`
+   reason, and the scope announcements are released. The claim TTL never aborts a
+   running card. A running worker whose HEAD has not moved for `heartbeatWarnMs`
    (default 5 min) is marked `heartbeat: "warn"` in status and the run record;
    heartbeat polling uses `heartbeatIntervalMs` (default 30 s).
 

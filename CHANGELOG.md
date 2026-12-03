@@ -7,6 +7,52 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.6.6] - 2026-12-04
+
+### Changed
+
+- Follows hive-consensus 1.5.0's announcement board: `hive claim` and `hive guard`
+  never block, so the runner no longer fails a card when another agent already
+  announced the same or a related path. `hive guard --json` overlaps are parsed,
+  logged (`card <id> in <repo> overlaps: ...`), kept on the last-run record and
+  treated as information: the worker keeps working and merge-on-commit three-way
+  merges the concurrent edits at commit time (unresolved conflicts stay as markers).
+- Worker prompt rewritten for announcements: announce every scope entry (including
+  `resource:` keys) with `hive guard` before starting, treat overlaps as information
+  only, and keep the release/lesson/commit/finish rules. The old "guard exits 2" stop
+  rule, the `HIVE_AGENT`-on-every-command rule and the "lease enforcement skipped"
+  warning are gone; the repository hook is owned by merge-on-commit and needs no
+  environment variable for a commit.
+- Every per-card Hive command now runs with `HIVE_INSTANCE=<card id>` (claim, guard,
+  done, fail, release, renew), and the worker activation injects the same value, so
+  concurrent workers of one runner are distinct announcers and their overlaps surface
+  instead of being mistaken for the announcer itself.
+- Lessons are now a pair: before dispatch `hive recall` runs for every scope path plus
+  the repository root and the deduplicated matches lead the worker prompt
+  (`## Recalled experience (hive recall)`); after the work, workers write genuinely new
+  knowledge with `hive lesson add`. A read error is logged and recorded on the run
+  record, never a card failure.
+- Last-run records carry the optional `overlaps` array (`{ key, agent, task,
+  expiresAt }`, valid entries only, at most 100) on the opening `running` write and the
+  terminal write, and the `lessons` summary (`{ count, scopes, error? }`) the panel
+  reads to show how many lessons were read.
+
+### Removed
+
+- The consensus claim-expiry abort: the `leaseCheckMs` config key and
+  `DEFAULT_LEASE_CHECK_MS` export, the claim-deadline interval and the lease-expiry
+  failure branch. The hard `cardTimeoutMs` remains; the claim deadline stays as status
+  observability only.
+- The `hive/no-hive-agent-env` deferrable error and the hook-warning detection it fed
+  (hive-consensus 1.5.0 emits no such warnings).
+
+### Tests
+
+- 124 `node:test` scenarios: announcement overlaps never block a card and are
+  logged/recorded, guard CLI problems only warn, per-card `HIVE_INSTANCE` injection,
+  lesson reads for every scope path and the repository root, run records with
+  `overlaps`/`lessons`, and the unchanged freeze-mode skip.
+
 ## [0.6.5] - 2026-12-04
 
 ### Fixed

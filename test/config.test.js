@@ -8,7 +8,6 @@ import {
   DEFAULT_DEFAULT_ROLE_CONCURRENCY,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
   DEFAULT_HEARTBEAT_WARN_MS,
-  DEFAULT_LEASE_CHECK_MS,
   DEFAULT_ROLE_CONCURRENCY,
   normalizeRepoKey,
   resolveConfig,
@@ -42,8 +41,6 @@ test('defaults match the documented supervisor configuration', () => {
   assert.equal(config.heartbeatWarnMs, DEFAULT_HEARTBEAT_WARN_MS);
   assert.equal(config.heartbeatIntervalMs, 30_000);
   assert.equal(config.heartbeatIntervalMs, DEFAULT_HEARTBEAT_INTERVAL_MS);
-  assert.equal(config.leaseCheckMs, 1_000);
-  assert.equal(config.leaseCheckMs, DEFAULT_LEASE_CHECK_MS);
   assert.equal(config.agent, 'dsh');
   assert.equal(config.ttl, '20m');
   assert.equal(config.provider, 'spawn');
@@ -118,7 +115,6 @@ test('numeric and identity config is validated', () => {
   assert.throws(() => resolveConfig({ discoverDepth: 99 }), /<= 8/);
   assert.throws(() => resolveConfig({ cardTimeoutMs: 0 }), /positive number/);
   assert.throws(() => resolveConfig({ heartbeatWarnMs: -1 }), /positive number/);
-  assert.throws(() => resolveConfig({ leaseCheckMs: 'fast' }), /positive number/);
   assert.throws(() => resolveConfig({ agent: 'not a safe agent' }), /safe identity/);
   assert.throws(() => resolveConfig({ ttl: '5 minutes' }), /ttl must look like/);
   assert.throws(() => resolveConfig({ autoDiscover: 'yes' }), /boolean/);

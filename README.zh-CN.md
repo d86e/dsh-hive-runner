@@ -15,7 +15,7 @@
 
 ---
 
-[Hive](https://github.com/d86e/hive) 让一群 AI agent 在 git 里协调：带验收命令的任务卡、会过期的路径租约、在场看板、提交时合并，全部存在仓库自己的 refs 和文件里。[hive-runner](https://github.com/d86e/hive-runner) CLI 跑**一轮**就退出。
+[Hive](https://github.com/d86e/hive) 让一群 AI agent 在 git 里协调：带验收命令的任务卡、路径公告、在场看板、提交时合并，全部存在仓库自己的 refs 和文件里。[hive-runner](https://github.com/d86e/hive-runner) CLI 跑**一轮**就退出。
 
 **dsh-hive-runner** 把这个循环常驻进 DSH：supervisor 活在 DSH 宿主进程里（不在浏览器 tab 里），关掉面板或窗口都照常工作，只要 DSH 还在运行。worker 是 DSH subagent，所有命令都走 DSH 自己的 shell 执行层，受部署 sandbox 约束——插件不会绕过 harness 直接 spawn 进程。
 
@@ -28,7 +28,8 @@
 - 单仓库一次只处理一轮；不同仓库可以并行（默认 2 个仓库）。
 - 卡片没产生 commit、验收命令失败或 worker 提前停止，会在 Hive 里记为失败，队列继续跑其余卡。
 - 仓库连续失败会退避，连续 3 次异常自动暂停；暂停的仓库不会自己恢复。
-- worker 遵循 Hive consensus 协议：supervisor 先用 `hive guard` 为卡片 scope 联签，再把 `hive recall` 到的经验注入 prompt，结束后释放 scope 租约。scope 被其他 agent 持有时只让这张卡失败，并记录持有者信息。
+- worker 遵循 Hive consensus 公告协议：派发前 supervisor 用 `hive guard` 公告卡片的每个 scope 项（包括 `resource:` 键），结束后清除自己的公告。路径已被其他 agent 公告时只是提示：worker 照常干活，由 merge-on-commit 在提交时做三方合并（未解决的冲突会保留成标记）。
+- 经验是「开工读取、收工写入」的一对：每张卡派发前 supervisor 对每个 scope 路径加仓库根各跑一次 `hive recall`，把去重后的命中结果注入 worker prompt 顶部；worker 发现真正的新知识用 `hive lesson add` 写回。写经验与读取经验缺一不可，只写不读不会积累。
 - 提交受 merge-on-commit 约束：仓库必须装好 merge-on-commit 的 pre-commit 钩子（`hive init` 会装），只有 HEAD 经过该钩子推进的卡才算 done。
 - 仓库处于 Hive freeze 模式时，非 fix 卡留在看板上，而不是记为失败。
 
@@ -62,7 +63,7 @@
 <details>
 <summary>手工改 profile（效果相同，仅在 CLI 不可用时使用）</summary>
 
-在 DSH Desktop 退出时，把 `"dsh-hive-runner": "^0.6.5"` 加进 profile 的
+在 DSH Desktop 退出时，把 `"dsh-hive-runner": "^0.6.6"` 加进 profile 的
 `dependencies`、把 `dsh-hive-runner` 加进 `dsh.profile.bundles`，然后
 `cd ~/.dsh/profiles/desktop && pnpm install`。
 
@@ -127,13 +128,12 @@ heartbeat 告警；卡住的任务会在 `cardTimeoutMs`（默认 15 分钟）�
 | `discoverRoots` | `[]` | 自动发现的扫描根目录；空 = 使用 `repos` 的父目录 |
 | `intervalMs` / `idleBackoffMs` | `30000` / `120000` | 多久找一次活 / 仓库没活时等多久 |
 | `maxConcurrentRepos` | `2` | 同时工作的仓库数 |
-| `cardTimeoutMs` | `900000` | 每张卡的硬超时：到点 abort worker、判失败并释放租约 |
+| `cardTimeoutMs` | `900000` | 每张卡的硬超时：到点 abort worker 并判失败 |
 | `heartbeatWarnMs` / `heartbeatIntervalMs` | `300000` / `30000` | 运行中的 worker 多久无输出标记 heartbeat 告警 / 检查间隔 |
-| `leaseCheckMs` | `1000` | 运行中租约过期检查间隔；过期立即 abort 并判失败 |
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | 每角色 worker 数的初始值/兜底值 |
 | `defaultRoleConcurrency` | `5` | 未在 `roleConcurrency` 中列出的角色的兜底值 |
 | `paused` | `[]` | 启动即暂停的仓库（绝对路径） |
-| `agent` / `ttl` | `dsh` / `20m` | claim 身份 / 租约 TTL（保持 `ttl` ≥ `cardTimeoutMs`） |
+| `agent` / `ttl` | `dsh` / `20m` | claim 身份 / claim TTL（队列很长时调大 `ttl`） |
 | `provider` | `spawn` | 卡片 worker 使用的 DSH subagent provider |
 | `parentSession` | `null` | 可选的、作为 worker parent 的 live session |
 | `tasksBin` / `hiveBin` | `null` | 显式指定 `hive-tasks` / `hive` 可执行文件（PATH 名或绝对路径）。默认用 PATH 名，找不到时用 `npx -y -p hive-tasks` / `npx -y -p hive-consensus` 重试一次 |
@@ -172,7 +172,7 @@ DSH 宿主进程（应用开着就一直在）
 | --- | --- | --- |
 | [hive](https://github.com/d86e/hive) | 统一入口：init、roles、tasks、run、board、commit、doctor | supervisor 通过 Hive CLI 读状态和任务卡 |
 | [hive-tasks](https://github.com/d86e/hive-tasks) | 带依赖、优先级、验收命令的任务卡 | ready 卡的读取、认领、完成、失败都经它 |
-| [hive-consensus](https://github.com/d86e/hive-consensus) | 路径租约、在场看板、冻结模式、共享经验 | claim 和 presence 让并发 agent 不互相踩踏 |
+| [hive-consensus](https://github.com/d86e/hive-consensus) | 路径公告、在场看板、冻结模式、共享经验 | `hive guard` 公告每个 worker 的路径；重叠只是提示，由 merge-on-commit 合并并发写入 |
 | [hive-runner](https://github.com/d86e/hive-runner) | 每次调用跑一轮（`hive-run --once`） | 本插件复用同样的轮次原语，但常驻在 DSH 里 |
 | [merge-on-commit](https://github.com/d86e/merge-on-commit) | 提交时三方合并 | worker 的提交和普通提交一样经过仓库钩子 |
 | [hive-panel](https://github.com/d86e/hive-panel) | DSH 之外的独立只读看板 | 不需要；DSH 原生看板是 [dsh-hive-panel](https://github.com/d86e/dsh-hive-panel) |
@@ -201,7 +201,7 @@ DSH 宿主进程（应用开着就一直在）
 ## 开发
 
 ```bash
-npm test          # node --test test/*.test.js（89 项）
+npm test          # node --test test/*.test.js（124 项）
 npm run check     # node --check index.js 和 lib/
 npm pack --dry-run
 ```

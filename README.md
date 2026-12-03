@@ -18,7 +18,7 @@ per-role worker limits you set in the Hive panel.
 ---
 
 [Hive](https://github.com/d86e/hive) coordinates a swarm of coding agents inside git: task
-cards with acceptance commands, expiring path leases, a presence board and a commit-time
+cards with acceptance commands, path announcements, a presence board and a commit-time
 merge, all stored as refs and files in the repository itself. The
 [hive-runner](https://github.com/d86e/hive-runner) CLI runs **one** round and exits.
 
@@ -44,10 +44,17 @@ the plugin never spawns processes outside the harness.
   early is recorded as failed in Hive; the rest of the queue continues.
 - If a repository keeps failing, it backs off and is auto-paused after three consecutive
   failures. Paused repositories never resume by themselves.
-- Workers follow the Hive consensus protocol: the supervisor co-signs each card's scope
-  with `hive guard` before a worker starts, injects recalled lessons into the prompt,
-  and releases the scope leases afterwards. A scope held by another agent fails only that
-  card, with the holder information.
+- Workers follow the Hive consensus announcement protocol: before a worker starts, the
+  supervisor announces the card's scope with `hive guard` (every scope entry, including
+  `resource:` keys) and clears those announcements afterwards. An overlap with another
+  agent's announcement is advisory only: the worker keeps working, and merge-on-commit
+  three-way merges the concurrent edits at commit time (unresolved conflicts stay as
+  markers).
+- Lessons are read before every card and written after it: the supervisor runs
+  `hive recall` for every scope path plus the repository root and injects the
+  deduplicated matches at the top of the worker prompt; workers record genuinely new
+  knowledge with `hive lesson add`. Writing a lesson and reading it at the start of the
+  next card are a pair — one without the other does not compound.
 - Commits are verified against merge-on-commit: the repository must have the
   merge-on-commit pre-commit hook (`hive init` installs it), and a card only counts as
   done when HEAD moved through that hook.
@@ -92,7 +99,7 @@ DSH 0.2.2-rc.5):
 <details>
 <summary>Manual profile edit (same result, only needed when the CLI is unavailable)</summary>
 
-While DSH Desktop is not running, add `"dsh-hive-runner": "^0.6.5"` to the profile's
+While DSH Desktop is not running, add `"dsh-hive-runner": "^0.6.6"` to the profile's
 `dependencies`, add `dsh-hive-runner` to `dsh.profile.bundles`, then
 `cd ~/.dsh/profiles/desktop && pnpm install`.
 
@@ -178,13 +185,12 @@ accepted as plugin `config`. User-facing keys:
 | `discoverRoots` | `[]` | Roots to scan when auto-discovering; empty = parents of `repos` |
 | `intervalMs` / `idleBackoffMs` | `30000` / `120000` | How often to look for work / how long to wait when a repository is empty |
 | `maxConcurrentRepos` | `2` | How many repositories may work at the same time |
-| `cardTimeoutMs` | `900000` | Hard limit per card: abort the worker, fail the card and release its leases at the deadline |
+| `cardTimeoutMs` | `900000` | Hard limit per card: abort the worker and fail the card at the deadline |
 | `heartbeatWarnMs` / `heartbeatIntervalMs` | `300000` / `30000` | Mark a running worker as heartbeat-warn after this long without output / how often to check |
-| `leaseCheckMs` | `1000` | How often an in-flight claim lease is checked; expiry aborts the worker and fails the card |
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | Initial/fallback per-role worker limits |
 | `defaultRoleConcurrency` | `5` | Fallback for roles not listed in `roleConcurrency` |
 | `paused` | `[]` | Repositories paused at startup (absolute paths) |
-| `agent` / `ttl` | `dsh` / `20m` | Identity and lease TTL for claims (keep `ttl` ≥ `cardTimeoutMs`) |
+| `agent` / `ttl` | `dsh` / `20m` | Identity and claim TTL for claims (raise `ttl` for very large waiting queues) |
 | `provider` | `spawn` | DSH subagent provider used for workers |
 | `parentSession` | `null` | Optional live session used as the parent for workers |
 | `tasksBin` / `hiveBin` | `null` | Explicit `hive-tasks` / `hive` executables (PATH name or absolute path). Default: the PATH name, retried once through `npx -y -p hive-tasks` / `npx -y -p hive-consensus` when missing |
@@ -234,7 +240,7 @@ applicable sandbox policy.
 | --- | --- | --- |
 | [hive](https://github.com/d86e/hive) | One CLI entry point: init, roles, tasks, run, board, commit, doctor | The supervisor reads state and cards through the Hive CLIs |
 | [hive-tasks](https://github.com/d86e/hive-tasks) | Task cards with dependencies, priority and acceptance | Ready cards are fetched, claimed, completed or failed through it |
-| [hive-consensus](https://github.com/d86e/hive-consensus) | Path leases, presence board, freeze mode, shared lessons | Claims and presence keep concurrent agents from colliding |
+| [hive-consensus](https://github.com/d86e/hive-consensus) | Path announcements, presence board, freeze mode, shared lessons | `hive guard` publishes each worker's paths; overlaps are advisory and merge-on-commit resolves the concurrent writes |
 | [hive-runner](https://github.com/d86e/hive-runner) | One execution round per invocation (`hive-run --once`) | This plugin uses the same round primitives, resident and DSH-native |
 | [merge-on-commit](https://github.com/d86e/merge-on-commit) | Three-way merge at commit time | Workers' commits go through the repository hook like any other commit |
 | [hive-panel](https://github.com/d86e/hive-panel) | Standalone read-only board outside DSH | Not needed; [dsh-hive-panel](https://github.com/d86e/dsh-hive-panel) is the DSH-native board |
@@ -281,7 +287,7 @@ pause/resume; the supervisor works from `cordis.patch.yml` alone.
 ## Development
 
 ```bash
-npm test          # node --test test/*.test.js (89 tests)
+npm test          # node --test test/*.test.js (124 tests)
 npm run check     # node --check on index.js and lib/
 npm pack --dry-run
 ```

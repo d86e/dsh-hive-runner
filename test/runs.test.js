@@ -5,8 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  normalizeLessons,
+  normalizeOverlaps,
+  RUN_LESSON_SCOPES_MAX,
   RUN_OUTPUT_MAX_BYTES,
   RUN_OUTPUT_MAX_LINES,
+  RUN_OVERLAPS_MAX,
   runRecordPath,
   truncateRunOutput,
   writeRunRecord,
@@ -151,11 +155,79 @@ test('a blank or absent worker Session omits both identity keys', () => {
       status: 'failed',
       sessionId: '',
       agentName: '',
-      output: 'guard denied',
+      output: 'worker crashed',
     });
     const stored = record(repo, 'card-5');
     assert.equal(Object.hasOwn(stored, 'sessionId'), false);
     assert.equal(Object.hasOwn(stored, 'agentName'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the optional overlaps array keeps only valid entries and copies string fields', () => {
+  const repo = tempRepo();
+  try {
+    writeRunRecord(repo, {
+      cardId: 'card-overlap',
+      status: 'done',
+      output: '',
+      overlaps: [
+        { key: 'src/a.ts', agent: 'agent-B', task: 'card-2', expiresAt: '2026-12-04T07:00:00.000Z' },
+        { agent: '' },
+        { key: 'src/b.ts', agent: 42 },
+        { key: 'src/c.ts' },
+        null,
+        'not-an-object',
+        { agent: 'agent-C', key: 7, task: 8, expiresAt: {} },
+      ],
+    });
+    assert.deepEqual(record(repo, 'card-overlap').overlaps, [
+      { key: 'src/a.ts', agent: 'agent-B', task: 'card-2', expiresAt: '2026-12-04T07:00:00.000Z' },
+      { agent: 'agent-C' },
+    ]);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('overlaps are capped and omitted when the array is empty or invalid', () => {
+  const many = Array.from({ length: RUN_OVERLAPS_MAX + 25 }, (_, index) => ({ key: 'src/' + index + '.ts', agent: 'agent-' + index }));
+  assert.equal(normalizeOverlaps(many).length, RUN_OVERLAPS_MAX);
+  assert.deepEqual(normalizeOverlaps([]), []);
+  assert.deepEqual(normalizeOverlaps(undefined), []);
+  assert.deepEqual(normalizeOverlaps('nope'), []);
+  assert.deepEqual(normalizeOverlaps([{ agent: '' }, { agent: 3 }]), []);
+
+  const repo = tempRepo();
+  try {
+    writeRunRecord(repo, { cardId: 'card-clean', status: 'done', output: '', overlaps: [] });
+    assert.equal(Object.hasOwn(record(repo, 'card-clean'), 'overlaps'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the optional lessons summary keeps the documented count/scopes/error shape', () => {
+  assert.deepEqual(normalizeLessons({ count: 2, scopes: ['src/a.ts', '.'] }), { count: 2, scopes: ['src/a.ts', '.'] });
+  assert.deepEqual(normalizeLessons({ count: 'two', scopes: ['src/a.ts', 42, '', '  '] }), { count: 0, scopes: ['src/a.ts'] });
+  assert.deepEqual(normalizeLessons({ count: 0, scopes: ['.'], error: 'hive recall exploded' }), {
+    count: 0,
+    scopes: ['.'],
+    error: 'hive recall exploded',
+  });
+  assert.deepEqual(normalizeLessons({ count: 0, scopes: ['.'], error: '' }), { count: 0, scopes: ['.'] });
+  assert.equal(normalizeLessons(undefined), null);
+  assert.equal(normalizeLessons([]), null);
+  const manyScopes = Array.from({ length: RUN_LESSON_SCOPES_MAX + 10 }, () => 'src/a.ts');
+  assert.equal(normalizeLessons({ count: 0, scopes: manyScopes }).scopes.length, RUN_LESSON_SCOPES_MAX);
+
+  const repo = tempRepo();
+  try {
+    writeRunRecord(repo, { cardId: 'card-lessons', status: 'done', output: '', lessons: { count: 1, scopes: ['.'] } });
+    assert.deepEqual(record(repo, 'card-lessons').lessons, { count: 1, scopes: ['.'] });
+    writeRunRecord(repo, { cardId: 'card-no-lessons', status: 'done', output: '' });
+    assert.equal(Object.hasOwn(record(repo, 'card-no-lessons'), 'lessons'), false);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
