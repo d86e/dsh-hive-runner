@@ -93,6 +93,7 @@ function makeCommands(overrides = {}) {
 
 function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, startThrows } = {}) {
   const starts = [];
+  const envs = [];
   let disposed = 0;
   const subagents = {
     getProvider(name) {
@@ -100,6 +101,7 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
     },
     async startActivation(request) {
       starts.push(request);
+      envs.push(process.env.HIVE_AGENT);
       if (startThrows !== undefined) throw startThrows;
       return {
         name: 'agent-1',
@@ -121,7 +123,7 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
       return undefined;
     },
   };
-  return { ctx, starts, disposed: () => disposed };
+  return { ctx, starts, envs, disposed: () => disposed };
 }
 
 function baseConfig(roleConcurrency = { coder: 5, tester: 5 }) {
@@ -370,9 +372,14 @@ test('prompt carries the mandatory merge-on-commit and hive-consensus rules', ()
     'git checkout',
     'merge-on-commit',
     'conflict markers',
+    'HIVE_AGENT',
+    'HIVE_AGENT is not set',
+    'lease enforcement skipped',
   ]) {
     assert.ok(prompt.includes(needle), 'prompt missing ' + needle);
   }
+  const withAgent = renderPrompt(card('card-9'), [], 'dsh');
+  assert.match(withAgent, /HIVE_AGENT=dsh/);
 });
 
 test('a guard denial fails the card with holder info and never starts a worker', async () => {
@@ -487,4 +494,53 @@ test('the prompt tells the worker to reuse the claim identity for guard', () => 
   const prompt = renderPrompt(card('card-10'), [], 'dsh');
   assert.match(prompt, /--agent dsh/);
   assert.match(prompt, /claim identity/);
+});
+test('workers run with HIVE_AGENT injected and the host value is restored', async () => {
+  const previous = process.env.HIVE_AGENT;
+  delete process.env.HIVE_AGENT;
+  try {
+    const { commands } = makeCommands();
+    const { ctx, envs } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.deepEqual(envs, ['dsh'], 'the worker activation must see HIVE_AGENT=dsh');
+    assert.equal(process.env.HIVE_AGENT, undefined, 'host env must be restored after the worker');
+  } finally {
+    if (previous === undefined) delete process.env.HIVE_AGENT;
+    else process.env.HIVE_AGENT = previous;
+  }
+});
+
+test('an HIVE_AGENT hook warning is a deferrable environment error, not a card failure', async () => {
+  const { commands, calls } = makeCommands();
+  const { ctx } = makeCtx({
+    startResult: {
+      stopReason: 'completed',
+      output: [{ type: 'text', text: '[hive] HIVE_AGENT is not set: lease enforcement skipped for this commit' }],
+    },
+  });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  await assert.rejects(
+    runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } }),
+    (error) => {
+      assert.equal(error.code, 'hive/no-hive-agent-env');
+      assert.equal(error.deferrable, true);
+      assert.match(error.message, /HIVE_AGENT is not set/);
+      return true;
+    },
+  );
+  assert.equal(calls.some(([name]) => name === 'done' || name === 'fail'), false,
+    'environment errors must not be recorded as card done/fail');
+});
+
+test('a warning-free completed worker still passes normally', async () => {
+  const { commands } = makeCommands();
+  const { ctx } = makeCtx({
+    startResult: { stopReason: 'completed', output: [{ type: 'text', text: 'committed abc123' }] },
+  });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+  assert.equal(result.state, 'done');
 });

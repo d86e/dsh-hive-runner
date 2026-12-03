@@ -1,6 +1,6 @@
 # dsh-hive-runner — protocol specification
 
-Status: 0.6.1, verified against DSH 0.2.2-rc.5.
+Status: 0.6.2, verified against DSH 0.2.2-rc.5.
 
 This document is normative for the host contract of the plugin. It is written for
 maintainers: user documentation is [README.md](README.md) and
@@ -189,7 +189,15 @@ Per card:
    `resource:` keys, stop and report on exit 2, never edit out of scope or drop lease
    refs) and the commit rules (plain `git commit` only, never `--no-verify`/history
    rewrites, resolve hook conflicts in place).
-4. Done verification requires HEAD to have moved and the merge-on-commit hook to still be
+4. Every Hive/git shell command carries `HIVE_AGENT=<claim identity>` in its environment.
+   Worker subagent activations inject that variable into the in-process worker environment
+   for their lifetime (DSH's model-facing bash tool inherits ambient env), and the worker
+   prompt requires `HIVE_AGENT` on every command, especially `git commit`. A pre-commit
+   warning that `HIVE_AGENT is not set` / lease enforcement was skipped is detected in the
+   worker output and raised as the deferrable environment error
+   `hive/no-hive-agent-env`: the repository backs off and reports `environmentError`; the
+   card is neither done nor failed and no auto-pause counts.
+5. Done verification requires HEAD to have moved and the merge-on-commit hook to still be
    present; leases for the scope are best-effort released after done or fail.
 
 The supervisor reads the Hive mode every round: in freeze mode only fix cards are

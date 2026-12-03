@@ -478,3 +478,23 @@ test('a missing merge-on-commit hook is an environment error, not a failure or a
   }
   assert.equal(h.runCards.length, 0);
 });
+test('an HIVE_AGENT hook warning is reported as environmentError without pausing', async () => {
+  const error = new Error('pre-commit reported "HIVE_AGENT is not set": lease enforcement skipped');
+  error.code = 'hive/no-hive-agent-env';
+  error.deferrable = true;
+  const h = harness({
+    ready: { [REPO]: [card('c1')] },
+    runCard: async () => {
+      throw error;
+    },
+  });
+
+  await h.supervisor.tick();
+  const status = h.status();
+  assert.equal(status.state, 'backoff');
+  assert.equal(status.paused, false);
+  assert.equal(status.consecutiveFailures, 0);
+  assert.match(status.environmentError, /HIVE_AGENT is not set/);
+  assert.match(status.lastError, /lease enforcement skipped/);
+  assert.equal(h.runCards.length, 0);
+});

@@ -56,6 +56,7 @@ test('ready builds an allowlisted command and parses cards', async () => {
   assert.equal(requests.length, 1);
   assert.equal(requests[0].workdir, '/repo');
   assert.equal(requests[0].command, 'hive-tasks ready --json --limit 2 --role \'coder\'');
+  assert.deepEqual(requests[0].env, { HIVE_AGENT: 'dsh' }, 'every shell call must carry HIVE_AGENT');
 
   // Default: no limit, no role filter — every ready card is fetched.
   const all = await commands.ready('/repo');
@@ -198,6 +199,7 @@ test('guard returns raw exit codes and mode parses free/freeze', async () => {
   assert.equal(denied.exitCode, 2);
   assert.match(denied.stderr, /other holds it/);
   assert.match(guardShell.specs[0].command, /hive guard 'src\/a\.ts' --agent 'dsh'/);
+  assert.deepEqual(guardShell.specs[0].env, { HIVE_AGENT: 'dsh' });
 
   const modeShell = fakeShell({ stdout: 'freeze (release window, since 1m)\n' });
   const modeCommands = createCommands({ ctx: fakeCtx({ shell: modeShell.shell }), config: consensusConfig });

@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.6.2] - 2026-12-04
+
+### Fixed
+
+- Every Hive/git command now runs with an explicit `HIVE_AGENT=<claim identity>`
+  environment entry (including git commit), so the merge-on-commit pre-commit
+  hook never skips lease enforcement with "HIVE_AGENT is not set".
+- Worker subagent activations inject `HIVE_AGENT` into the in-process worker
+  environment for their lifetime (reference-counted and restored afterwards),
+  because DSH's model-facing bash tool only inherits ambient environment.
+- The worker prompt now requires `HIVE_AGENT` on every command, especially
+  `git commit`, and tells the worker that a hook warning about the missing
+  variable is an environment error rather than success.
+- The runner detects that hook warning in the worker output and raises the
+  deferrable `hive/no-hive-agent-env` environment error: the repository backs
+  off and reports `environmentError`; the card is not marked done/failed and no
+  auto-pause counts.
+
 ## [0.6.1] - 2026-12-04
 
 ### Fixed
