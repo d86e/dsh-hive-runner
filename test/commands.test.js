@@ -176,10 +176,14 @@ const consensusConfig = {
 
 test('hive-consensus verbs are allowlisted and quoted', () => {
   assert.equal(
-    buildCommand('guard', { paths: ['src/a.ts', 'resource:port:3000'], id: 'card-1', ttl: '5m' }),
-    "hive guard 'src/a.ts' 'resource:port:3000' --task 'card-1' --ttl '5m'",
+    buildCommand('guard', { paths: ['src/a.ts', 'resource:port:3000'], agent: 'dsh', id: 'card-1', ttl: '5m' }),
+    "hive guard 'src/a.ts' 'resource:port:3000' --agent 'dsh' --task 'card-1' --ttl '5m'",
   );
-  assert.equal(buildCommand('release', { paths: ['src/a.ts'] }), "hive release 'src/a.ts'");
+  assert.equal(buildCommand('release', { paths: ['src/a.ts'], agent: 'dsh' }), "hive release 'src/a.ts' --agent 'dsh'");
+  assert.equal(
+    buildCommand('renew', { paths: ['src/a.ts'], agent: 'dsh', ttl: '5m' }),
+    "hive renew 'src/a.ts' --agent 'dsh' --ttl '5m'",
+  );
   assert.equal(buildCommand('mode'), 'hive mode');
   assert.equal(buildCommand('recall', { query: 'src/a.ts' }), "hive recall 'src/a.ts' --json");
   assert.throws(() => buildCommand('guard', { paths: [] }), (error) => error.code === 'hive/invalid-argument');
@@ -190,9 +194,10 @@ test('hive-consensus verbs are allowlisted and quoted', () => {
 test('guard returns raw exit codes and mode parses free/freeze', async () => {
   const guardShell = fakeShell({ exitCode: 2, stderr: 'hive: src/a.ts — other holds it' });
   const guardCommands = createCommands({ ctx: fakeCtx({ shell: guardShell.shell }), config: consensusConfig });
-  const denied = await guardCommands.guard('/repo', ['src/a.ts'], { taskId: 'card-1' });
+  const denied = await guardCommands.guard('/repo', ['src/a.ts'], { taskId: 'card-1', agent: 'dsh' });
   assert.equal(denied.exitCode, 2);
   assert.match(denied.stderr, /other holds it/);
+  assert.match(guardShell.specs[0].command, /hive guard 'src\/a\.ts' --agent 'dsh'/);
 
   const modeShell = fakeShell({ stdout: 'freeze (release window, since 1m)\n' });
   const modeCommands = createCommands({ ctx: fakeCtx({ shell: modeShell.shell }), config: consensusConfig });
@@ -210,7 +215,12 @@ test('recall parses lessons and release passes quoted scope keys', async () => {
 
   const releaseShell = fakeShell({ stdout: 'released src/a.ts\n' });
   const releaseCommands = createCommands({ ctx: fakeCtx({ shell: releaseShell.shell }), config: consensusConfig });
-  await releaseCommands.release('/repo', ['src/a.ts', 'resource:port:3000']);
+  await releaseCommands.release('/repo', ['src/a.ts', 'resource:port:3000'], { agent: 'dsh' });
   assert.equal(releaseCommands.run !== undefined, true);
-  assert.match(releaseShell.specs[0].command, /hive release 'src\/a\.ts' 'resource:port:3000'/);
+  assert.match(releaseShell.specs[0].command, /hive release 'src\/a\.ts' 'resource:port:3000' --agent 'dsh'/);
+
+  const renewShell = fakeShell({ stdout: 'renewed src/a.ts\n' });
+  const renewCommands = createCommands({ ctx: fakeCtx({ shell: renewShell.shell }), config: consensusConfig });
+  await renewCommands.renew('/repo', ['src/a.ts'], { agent: 'dsh', ttl: '5m' });
+  assert.match(renewShell.specs[0].command, /hive renew 'src\/a\.ts' --agent 'dsh' --ttl '5m'/);
 });

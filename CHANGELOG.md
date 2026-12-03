@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.6.1] - 2026-12-04
+
+### Fixed
+
+- `hive guard` now runs with the same `--agent` identity as `hive claim`.
+  Previously guard used a stable/toolguard identity, so it could be denied by the
+  claim's own leases ("README.md — dsh holds it"). Guard denials are now split:
+  a scope held by our own claim identity is allowed and renewed instead of
+  failing the card, while a scope held by another agent still fails only that
+  card with the holder information.
+- `hive release` and `hive renew` also pass the claim identity, so lease cleanup
+  no longer depends on the shell environment's `HIVE_AGENT`.
+
+### Published
+
+- npm: `dsh-hive-runner@0.6.1` on 2026-12-04.
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

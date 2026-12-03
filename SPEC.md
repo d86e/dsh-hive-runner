@@ -1,6 +1,6 @@
 # dsh-hive-runner — protocol specification
 
-Status: 0.6.0, verified against DSH 0.2.2-rc.5.
+Status: 0.6.1, verified against DSH 0.2.2-rc.5.
 
 This document is normative for the host contract of the plugin. It is written for
 maintainers: user documentation is [README.md](README.md) and
@@ -178,8 +178,11 @@ A missing hook is a deferrable environment error: the repository backs off,
 
 Per card:
 
-1. `hive guard <scope...>` co-signs the card's leases before the worker starts. Exit 2
-   means another agent holds the scope: that card fails with the holder information and
+1. `hive guard <scope...> --agent <claim identity>` co-signs the card's leases before
+   the worker starts, using the SAME identity as `hive claim` (a different identity would
+   be denied by the claim's own leases). Exit 2 with our own identity as the holder is
+   allowed and renewed; exit 2 means another agent holds the scope: that card fails with
+   the holder information and
    no worker or commit happens.
 2. `hive recall <scope>` lessons are injected into the worker prompt (best effort).
 3. The worker prompt hard-codes the consensus rules (guard every scope entry including

@@ -75,6 +75,10 @@ function makeCommands(overrides = {}) {
         calls.push(['release', paths, options]);
         return overrides.releaseResult ?? { exitCode: 0, stdout: '', stderr: '' };
       },
+      async renew(repo, paths, options) {
+        calls.push(['renew', paths, options]);
+        return overrides.renewResult ?? { exitCode: 0, stdout: 'renewed', stderr: '' };
+      },
       async recall(repo, query, options) {
         calls.push(['recall', query, options]);
         return overrides.lessons ?? [];
@@ -400,8 +404,12 @@ test('guard success runs the worker and releases the leases afterwards', async (
 
   assert.equal(result.state, 'done');
   assert.equal(starts.length, 1);
-  assert.deepEqual(calls.find(([name]) => name === 'guard')[1], ['src/a.ts', 'resource:port:3000']);
-  assert.deepEqual(calls.find(([name]) => name === 'release')[1], ['src/a.ts', 'resource:port:3000']);
+  const guardCall = calls.find(([name]) => name === 'guard');
+  assert.deepEqual(guardCall[1], ['src/a.ts', 'resource:port:3000']);
+  assert.equal(guardCall[2].agent, 'dsh', 'guard must use the same identity as claim');
+  const releaseCall = calls.find(([name]) => name === 'release');
+  assert.deepEqual(releaseCall[1], ['src/a.ts', 'resource:port:3000']);
+  assert.equal(releaseCall[2].agent, 'dsh');
 });
 
 test('recalled lessons are injected into the worker prompt', async () => {
@@ -430,4 +438,53 @@ test('a normal commit with the merge-on-commit hook present passes verification'
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
+});
+test('a guard denial by our own claim identity is allowed and renewed, not failed', async () => {
+  const withScope = { ...card('c1'), scope: ['README.md'] };
+  const { commands, calls } = makeCommands({
+    shown: withScope,
+    guardResult: {
+      exitCode: 2,
+      stdout: '',
+      stderr: 'hive: README.md — dsh holds it, 5m00s left (readme-4a53)',
+    },
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
+
+  assert.equal(result.state, 'done');
+  assert.equal(starts.length, 1, 'self-held leases must not block the worker');
+  assert.ok(calls.some(([name, paths, options]) => name === 'renew'
+    && paths.join(',') === 'README.md' && options.agent === 'dsh'));
+  assert.equal(calls.some(([name]) => name === 'fail'), false);
+  assert.deepEqual(calls.find(([name]) => name === 'guard')[2].agent, 'dsh');
+});
+
+test('a guard denial by another identity still fails the card', async () => {
+  const withScope = { ...card('c1'), scope: ['README.md'] };
+  const { commands, calls } = makeCommands({
+    shown: withScope,
+    guardResult: {
+      exitCode: 2,
+      stdout: '',
+      stderr: 'hive: README.md — someone-else holds it, 5m00s left (readme-4a53)',
+    },
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
+
+  assert.equal(result.state, 'failed');
+  assert.match(result.reason, /someone-else holds it/);
+  assert.equal(starts.length, 0);
+  assert.ok(calls.some(([name, id, options]) => name === 'fail' && id === 'c1' && /someone-else holds it/.test(options.reason)));
+});
+
+test('the prompt tells the worker to reuse the claim identity for guard', () => {
+  const prompt = renderPrompt(card('card-10'), [], 'dsh');
+  assert.match(prompt, /--agent dsh/);
+  assert.match(prompt, /claim identity/);
 });
