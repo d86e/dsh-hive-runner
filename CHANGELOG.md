@@ -33,6 +33,11 @@ iterations of the plugin before this repository was published.
 - Config keys `cardTimeoutMs`, `heartbeatWarnMs`, `heartbeatIntervalMs` and
   `leaseCheckMs` (all defaulted; see `cordis.patch.yml`).
 
+### Changed
+
+- Default claim TTL raised from `5m` to `20m` so the new 15-minute card timeout fits
+  inside a claim; set `ttl` ≥ `cardTimeoutMs` if you override either.
+
 ## [0.6.4] - 2026-12-04
 
 ### Added

@@ -133,7 +133,7 @@ heartbeat 告警；卡住的任务会在 `cardTimeoutMs`（默认 15 分钟）�
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | 每角色 worker 数的初始值/兜底值 |
 | `defaultRoleConcurrency` | `5` | 未在 `roleConcurrency` 中列出的角色的兜底值 |
 | `paused` | `[]` | 启动即暂停的仓库（绝对路径） |
-| `agent` / `ttl` | `dsh` / `5m` | claim 身份 / 租约 TTL |
+| `agent` / `ttl` | `dsh` / `20m` | claim 身份 / 租约 TTL（保持 `ttl` ≥ `cardTimeoutMs`） |
 | `provider` | `spawn` | 卡片 worker 使用的 DSH subagent provider |
 | `parentSession` | `null` | 可选的、作为 worker parent 的 live session |
 | `tasksBin` / `hiveBin` | `null` | 显式指定 `hive-tasks` / `hive` 可执行文件（PATH 名或绝对路径）。默认用 PATH 名，找不到时用 `npx -y -p hive-tasks` / `npx -y -p hive-consensus` 重试一次 |
@@ -186,7 +186,7 @@ DSH 宿主进程（应用开着就一直在）
 
 **同时能跑多少只蜂？** 每仓库每角色的上限（默认 5）个在飞 worker。跨仓库最多 `maxConcurrentRepos` 个仓库同时处理；再往下的硬天花板是 DSH 的 `subagent.maxActiveSubagents`。放不下的卡只会等待重试，所以把上限调得很大并不会自动提高真实吞吐，token 成本随并发增长。
 
-**卡片被 claim 了却迟迟不跑。** 仓库队列里的卡会持有 Hive claim；等待时间超过 claim TTL（`ttl`，默认 5m）后 claim 过期、卡片可被重新认领。队列很长时请调大 `ttl`。
+**卡片被 claim 了却迟迟不跑。** 仓库队列里的卡会持有 Hive claim；等待时间超过 claim TTL（`ttl`，默认 20m）后 claim 过期、卡片可被重新认领。队列很长时请调大 `ttl`。
 
 **仓库显示在等待。** worker 需要一个 live DSH agent 作为 parent。没有 live session 时仓库会等待（面板会说明原因），而不是直接失败。
 

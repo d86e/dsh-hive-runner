@@ -45,7 +45,7 @@ test('defaults match the documented supervisor configuration', () => {
   assert.equal(config.leaseCheckMs, 1_000);
   assert.equal(config.leaseCheckMs, DEFAULT_LEASE_CHECK_MS);
   assert.equal(config.agent, 'dsh');
-  assert.equal(config.ttl, '5m');
+  assert.equal(config.ttl, '20m');
   assert.equal(config.provider, 'spawn');
   assert.equal(config.tasksBin, process.env.HIVE_TASKS_BIN || 'hive-tasks');
   assert.equal(config.gitBin, 'git');

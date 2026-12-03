@@ -43,9 +43,10 @@
         maxConsecutiveFailures: 3
         # Repositories paused at startup (absolute paths). Manual resume works.
         paused: []
-        # Claim identity / claim TTL.
+        # Claim identity / claim TTL. The TTL must outlive cardTimeoutMs below,
+        # otherwise the in-flight lease-expiry guard fails long cards first.
         agent: dsh
-        ttl: 5m
+        ttl: 20m
         # Per-role LIVE-worker limits, per repository. Default five workers per
         # role; 0 pauses a role (its ready cards stay on the board). These are
         # the config defaults/fallbacks — each repository can persist its own

@@ -184,7 +184,7 @@ accepted as plugin `config`. User-facing keys:
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | Initial/fallback per-role worker limits |
 | `defaultRoleConcurrency` | `5` | Fallback for roles not listed in `roleConcurrency` |
 | `paused` | `[]` | Repositories paused at startup (absolute paths) |
-| `agent` / `ttl` | `dsh` / `5m` | Identity and lease TTL for claims |
+| `agent` / `ttl` | `dsh` / `20m` | Identity and lease TTL for claims (keep `ttl` ≥ `cardTimeoutMs`) |
 | `provider` | `spawn` | DSH subagent provider used for workers |
 | `parentSession` | `null` | Optional live session used as the parent for workers |
 | `tasksBin` / `hiveBin` | `null` | Explicit `hive-tasks` / `hive` executables (PATH name or absolute path). Default: the PATH name, retried once through `npx -y -p hive-tasks` / `npx -y -p hive-consensus` when missing |
@@ -257,7 +257,7 @@ do not fit wait and are retried, so very large limits do not increase real throu
 themselves, and token cost grows with concurrency.
 
 **A card is claimed but not started.** Cards waiting in a repository's queue hold their
-Hive claim; if the wait outlives the claim TTL (`ttl`, default 5m) the claim expires and
+Hive claim; if the wait outlives the claim TTL (`ttl`, default 20m) the claim expires and
 the card can be reclaimed. Raise `ttl` for very large queues.
 
 **A repository says it is waiting.** Workers need a live DSH agent as their parent. When
