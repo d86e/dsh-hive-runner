@@ -1,82 +1,172 @@
+<div align="center">
+
 # dsh-hive-runner
 
-A DSH host plugin for [Hive](https://github.com/d86e/hive). It runs a **resident
-supervisor** inside DSH: while the app is open, it keeps taking ready Hive task
-cards for a set of repositories and runs one DSH subagent ("bee") per card,
-respecting the per-role concurrency limits you set in the Hive panel.
+**English** · [简体中文](README.zh-CN.md)
 
-The supervisor lives in the DSH host process (not in the browser tab): close the
-panel or the window and it keeps working as long as DSH is running. It uses
-DSH's own shell and subagent services, so commands stay inside the deployment
-sandbox; it never spawns processes outside the harness.
+**A resident Hive supervisor inside DSH.** While DSH is open it keeps taking ready task
+cards for your repositories and runs one DSH subagent ("bee") per card, inside the
+per-role worker limits you set in the Hive panel.
 
-English | [中文](README.zh-CN.md)
+[![CI](https://img.shields.io/github/actions/workflow/status/d86e/dsh-hive-runner/ci.yml?style=for-the-badge&logo=github)](https://github.com/d86e/dsh-hive-runner/actions)
+[![npm](https://img.shields.io/npm/v/dsh-hive-runner?style=for-the-badge&logo=npm&color=cb3837)](https://www.npmjs.com/package/dsh-hive-runner)
+[![License](https://img.shields.io/badge/license-MIT-yellow?style=for-the-badge)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen?style=for-the-badge&logo=node.js)](https://nodejs.org)
+
+</div>
+
+---
+
+[Hive](https://github.com/d86e/hive) coordinates a swarm of coding agents inside git: task
+cards with acceptance commands, expiring path leases, a presence board and a commit-time
+merge, all stored as refs and files in the repository itself. The
+[hive-runner](https://github.com/d86e/hive-runner) CLI runs **one** round and exits.
+
+**dsh-hive-runner** makes that loop resident inside DSH. It runs a supervisor in the DSH
+host process — not in the browser tab — so closing the panel or the window does not stop
+it; it keeps working as long as DSH is running. Workers are DSH subagents, and every shell
+call goes through DSH's own shell seam, so the work stays inside the deployment sandbox:
+the plugin never spawns processes outside the harness.
 
 ## What it does
 
-- For every configured repository it reads the ready task cards and dispatches
-  one worker subagent per card.
-- **Only live workers occupy a slot.** A card that is waiting for a slot is not
-  counted; when a worker finishes its card, the slot is freed immediately and
-  the next waiting card of the same role starts.
-- Each role has its own limit. The default is **5 live workers per role**
-  (other roles not listed also default to 5).
-- **0 pauses a role**: its ready cards stay on the Hive board and are not
-  dispatched.
-- A repository is always processed one drain at a time; different repositories
-  can run in parallel (2 by default).
-- A card that produces no commit, fails its acceptance command or whose worker
-  stops early is recorded as failed in Hive; the rest of the queue continues.
-- If a repository keeps failing, it backs off and is auto-paused after three
-  consecutive failures. Paused repositories never resume by themselves.
+- For every configured repository it reads the ready task cards and dispatches one worker
+  subagent per card.
+- **Only live workers occupy a slot.** A card waiting for a slot is not counted; when a
+  worker finishes its card the slot is freed immediately and the next waiting card of the
+  same role starts.
+- Each role has its own limit. The default is **5 live workers per role** for roles that
+  are not configured.
+- **0 pauses a role**: its ready cards stay on the Hive board and are not dispatched.
+- A repository is always processed one drain at a time; different repositories can run in
+  parallel (2 by default).
+- A card that produces no commit, fails its acceptance command, or whose worker stops
+  early is recorded as failed in Hive; the rest of the queue continues.
+- If a repository keeps failing, it backs off and is auto-paused after three consecutive
+  failures. Paused repositories never resume by themselves.
+- Workers follow the Hive consensus protocol: the supervisor co-signs each card's scope
+  with `hive guard` before a worker starts, injects recalled lessons into the prompt,
+  and releases the scope leases afterwards. A scope held by another agent fails only that
+  card, with the holder information.
+- Commits are verified against merge-on-commit: the repository must have the
+  merge-on-commit pre-commit hook (`hive init` installs it), and a card only counts as
+  done when HEAD moved through that hook.
+- While the repository is in Hive freeze mode, non-fix cards stay on the board instead of
+  failing.
+
+## Requirements
+
+- DSH 0.2.2-rc.5 with the `desktop` or `web` profile — the version the plugin is
+  developed against. Node 22 or newer.
+- The [hive](https://github.com/d86e/hive) and
+  [hive-tasks](https://github.com/d86e/hive-tasks) packages. `hive-tasks` must be
+  reachable from the DSH host process, either on its PATH or via `tasksBin`.
+- Repositories already initialised with Hive (`hive init`), unless you enable discovery.
+- The [Hive panel](https://github.com/d86e/dsh-hive-panel) is not required, but it is the
+  easiest way to change limits and pause/resume a repository.
+
+## Install
+
+Install into the profile that boots the DSH host where the supervisor should run. The
+**desktop** profile is managed by the DSH Desktop app, so
+`dsh plugin --profile desktop ...` refuses to edit it; edit it by hand:
+
+1. In `~/.dsh/profiles/desktop/package.json`, add the dependency and the bundle:
+
+   ```diff
+     "dependencies": {
+   +    "dsh-hive-runner": "link:/path/to/dsh-hive-runner",
+     },
+     "dsh": {
+       "profile": {
+         "bundles": [
+   +       "dsh-hive-runner"
+         ]
+       }
+     }
+   ```
+
+2. Run `cd ~/.dsh/profiles/desktop && pnpm install`.
+3. Add your repositories to the `hive-runner` entry in that profile's
+   `cordis.patch.yml`, restart DSH, and open the Hive panel's **Runner** tab.
+
+For a CLI profile such as `web`, `dsh plugin --profile web add /path/to/dsh-hive-runner`
+also works; check that `dsh.profile.bundles` lists `dsh-hive-runner`.
+
+## Five-minute quickstart
+
+1. **Install** the plugin as above and restart DSH.
+2. **Add one repository** to the `hive-runner` config entry:
+
+   ```yaml
+   - id: hive-runner
+     name: dsh-hive-runner
+     config:
+       repos:
+         - /absolute/path/to/your/repo
+   ```
+
+3. **Create a ready card** in that repository (the Hive CLI, from the repository root):
+
+   ```bash
+   hive tasks add --title "add token refresh" --role coder \
+     --scope src/auth.ts --acceptance "npm test -- auth"
+   ```
+
+4. **Watch it run.** The supervisor ticks every 30 seconds, claims the card and starts a
+   DSH subagent worker for it. The Hive panel's Runner tab shows the per-role limits, live
+   workers and cards waiting for a slot; the card moves to done when the worker commits and
+   the acceptance command passes.
+5. **Adjust the swarm.** Set per-role worker counts in the panel (0 pauses a role), or
+   pause the whole repository with the same tab. Changes take effect immediately.
+
+The supervisor keeps running with the panel closed. To stop all work, pause the
+repository or remove it from `repos`.
 
 ## Changing the number of bees
 
 Everything is controlled from the **Hive panel**:
 
 1. Open the Hive panel in DSH and select the **Runner** tab.
-2. In **Per-role workers** (每角色蜂数量) set the number for each role: this is
-   how many live workers of that role may run at the same time in that
-   repository. Use 0 to pause a role.
+2. In **Per-role workers** (每角色蜂数量) set the number for each role: how many live
+   workers of that role may run at the same time in that repository. Use 0 to pause a role.
 3. Changes take effect immediately (no restart, no plugin reload).
-4. The value is saved to `<repo>/.hive/limits.json`, so it also survives DSH
-   restarts. The file is plain JSON and **safe to commit** into the repository,
-   which shares the same limits with every teammate and every machine.
+4. The value is saved to `<repo>/.hive/limits.json`, so it also survives DSH restarts.
+   The file is plain JSON and **safe to commit** into the repository, which shares the same
+   limits with every teammate and every machine.
 
-To pause or resume the whole repository, use the **Pause / Resume** button in
-the same Runner tab. Pause stops new work from being scheduled; cards that are
-already running finish, and resume makes the repository eligible again on the
-next tick.
+To pause or resume the whole repository, use the **Pause / Resume** button in the same
+Runner tab. Pause stops new work from being scheduled; cards that are already running
+finish, and resume makes the repository eligible again on the next tick.
 
-The panel also shows, per role, the configured limit, how many workers are live
-right now, and how many cards are waiting for a slot.
+The panel also shows, per role, the configured limit, how many workers are live right now,
+and how many cards are waiting for a slot.
 
 ## How many bees should I set?
 
-The limits are user settings, not a hardcoded number. Small values (the default
-5 per role) keep token cost predictable. Only when you set the values very high
-does the supervisor approximate "as many bees as ready tasks", because the real
-ceiling is DSH's subagent capacity plus the model provider's rate limits:
+The limits are user settings, not a hardcoded number. Small values (the default 5 per
+role) keep token cost predictable. Only when you set the values very high does the
+supervisor approximate "as many bees as ready tasks", because the real ceiling is DSH's
+subagent capacity plus the model provider's rate limits:
 
-- DSH's profile setting `subagent.maxActiveSubagents` (desktop profile default
-  80 — check your profile) caps how many subagents can exist at once across the
-  whole app. If more cards become ready than the capacity allows, they simply
-  wait and are retried; no card is dropped.
-- Token consumption grows roughly linearly with the number of concurrent bees.
-  Measure a small repository first, then raise the numbers.
+- DSH's profile setting `subagent.maxActiveSubagents` (desktop profile default 80 - check
+  your profile) caps how many subagents can exist at once across the whole app. If more
+  cards become ready than the capacity allows, they wait and are retried; no card is
+  dropped.
+- Token consumption grows roughly linearly with the number of concurrent bees. Measure a
+  small repository first, then raise the numbers.
 - If you want more parallelism than the default, raise both the panel limits and
-  `subagent.maxActiveSubagents` (for example to 128), and confirm the provider
-  rate limits.
+  `subagent.maxActiveSubagents` (for example to 128), and confirm the provider rate limits.
 
 ## Configuration
 
-Deployment defaults live in [`cordis.patch.yml`](cordis.patch.yml); the same
-keys are accepted as plugin `config`. User-facing keys:
+Deployment defaults live in [`cordis.patch.yml`](cordis.patch.yml); the same keys are
+accepted as plugin `config`. User-facing keys:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `repos` | `[]` | Absolute repository paths to drive |
-| `autoDiscover` | `false` | Find initialized Hive repositories under `discoverRoots` |
+| `autoDiscover` | `false` | Find initialised Hive repositories under `discoverRoots` |
 | `discoverRoots` | `[]` | Roots to scan when auto-discovering; empty = parents of `repos` |
 | `intervalMs` / `idleBackoffMs` | `30000` / `120000` | How often to look for work / how long to wait when a repository is empty |
 | `maxConcurrentRepos` | `2` | How many repositories may work at the same time |
@@ -86,80 +176,111 @@ keys are accepted as plugin `config`. User-facing keys:
 | `agent` / `ttl` | `dsh` / `5m` | Identity and lease TTL for claims |
 | `provider` | `spawn` | DSH subagent provider used for workers |
 | `parentSession` | `null` | Optional live session used as the parent for workers |
+| `tasksBin` / `hiveBin` | `null` | Explicit `hive-tasks` / `hive` executables (PATH name or absolute path) |
+| `gitBin` | `git` | Git executable |
+| `cliTimeoutMs` / `headTimeoutMs` / `acceptanceTimeoutMs` | `120000` / `30000` / `900000` | Command timeouts |
+| `debug` | `false` | Verbose supervisor logging |
 
-`roleConcurrency` is only the initial value and the fallback; the per-repository
-panel values in `.hive/limits.json` take precedence for the roles they contain.
-Repository-specific defaults can also be written in the config with
-absolute-path keys, for example `{ "/abs/repo": { "coder": 3 } }`.
+`roleConcurrency` is only the initial value and the fallback; the per-repository panel
+values in `.hive/limits.json` take precedence for the roles they contain.
+Repository-specific defaults can also be written in the config with absolute-path keys,
+for example `{ "/abs/repo": { "coder": 3 } }`.
 
 `hive-tasks` must be resolvable from the DSH host's `PATH` (or configured as
-`tasksBin`). If DSH's shell service is unavailable the plugin fails loudly
-instead of bypassing the sandbox.
+`tasksBin`). If DSH's shell service is unavailable the plugin fails loudly instead of
+bypassing the sandbox.
+
+## Architecture
+
+```
+DSH host process (alive as long as the app runs)
+  dsh-hive-runner
+   |
+   +-- HiveSupervisor: tick every 30 s, per-repository backoff, pause/resume
+   |     |
+   |     +-- repository registry: config.repos, discovery, <repo>/.hive/limits.json
+   |     +-- ready cards: hive-tasks through DSH's shell seam (sandbox applies)
+   |     +-- per-role queues: live-only slots, default 5, 0 pauses a role
+   |     |
+   |     +-- one card round
+   |           claim -> DSH subagent worker ("bee") -> commit + acceptance
+   |                 -> verify -> done | fail on the Hive board
+   |
+   +-- Hive panel Runner tab: per-role limits, live counts, pause/resume
+```
+
+The supervisor owns the cadence (tick, backoff, persistence, pause state). A card worker
+is a normal DSH subagent; its commands and shell run through the harness under the
+applicable sandbox policy.
+
+## Relationship to the other Hive projects
+
+| Project | What it does | How this plugin relates |
+| --- | --- | --- |
+| [hive](https://github.com/d86e/hive) | One CLI entry point: init, roles, tasks, run, board, commit, doctor | The supervisor reads state and cards through the Hive CLIs |
+| [hive-tasks](https://github.com/d86e/hive-tasks) | Task cards with dependencies, priority and acceptance | Ready cards are fetched, claimed, completed or failed through it |
+| [hive-consensus](https://github.com/d86e/hive-consensus) | Path leases, presence board, freeze mode, shared lessons | Claims and presence keep concurrent agents from colliding |
+| [hive-runner](https://github.com/d86e/hive-runner) | One execution round per invocation (`hive-run --once`) | This plugin uses the same round primitives, resident and DSH-native |
+| [merge-on-commit](https://github.com/d86e/merge-on-commit) | Three-way merge at commit time | Workers' commits go through the repository hook like any other commit |
+| [hive-panel](https://github.com/d86e/hive-panel) | Standalone read-only board outside DSH | Not needed; [dsh-hive-panel](https://github.com/d86e/dsh-hive-panel) is the DSH-native board |
+| [dsh-hive-panel](https://github.com/d86e/dsh-hive-panel) | Hive view inside DSH Web | Optional UI: shows supervisor status and edits the per-role limits |
 
 ## Relation to `hive-run --watch`
 
-`hive-run --watch` loops inside one CLI process over one repository. This plugin
-does **not** invoke `--watch` and does not modify the `hive-runner` CLI: the
-supervisor owns the cadence (tick every 30 s, back off when empty, persist
-per-role limits, pause/resume from the panel). `hive-run --once` still works
-manually; do not run it against a repository while the supervisor is active on
-the same repository.
+`hive-run --watch` loops inside one CLI process over one repository. This plugin does
+**not** invoke `--watch` and does not modify the `hive-runner` CLI: the supervisor owns
+the cadence (tick every 30 s, back off when empty, persist per-role limits, pause/resume
+from the panel). `hive-run --once` still works manually; do not run it against a
+repository while the supervisor is active on the same repository.
 
-## Install
+## FAQ and known limits
 
-Install into the profile that boots the DSH host where the supervisor should run.
-The **desktop** profile is managed by the DSH Desktop app, so
-`dsh plugin --profile desktop ...` refuses to edit it; edit it by hand:
+**How many bees run at once?** Per role and per repository, the configured limit (default
+5) of live workers. Across repositories, at most `maxConcurrentRepos` drains run at the
+same time; DSH's `subagent.maxActiveSubagents` is the hard ceiling below that. Cards that
+do not fit wait and are retried, so very large limits do not increase real throughput by
+themselves, and token cost grows with concurrency.
 
-1. In `~/.dsh/profiles/desktop/package.json`, add
-   `"dsh-hive-runner": "link:/path/to/dsh-hive-runner"` to `dependencies` and
-   `"dsh-hive-runner"` to `dsh.profile.bundles`.
-2. Run `cd ~/.dsh/profiles/desktop && pnpm install`.
-3. Add your repositories to the `hive-runner` entry in that profile's
-   `cordis.patch.yml`, restart DSH, and open the Hive panel Runner tab.
+**A card is claimed but not started.** Cards waiting in a repository's queue hold their
+Hive claim; if the wait outlives the claim TTL (`ttl`, default 5m) the claim expires and
+the card can be reclaimed. Raise `ttl` for very large queues.
 
-For a CLI profile such as `web`, `dsh plugin --profile web add /path/to/dsh-hive-runner`
-also works; check that `dsh.profile.bundles` lists `dsh-hive-runner`.
+**A repository says it is waiting.** Workers need a live DSH agent as their parent. When
+no session is live the repository waits (and the panel says why) instead of failing.
 
-## Internal documentation
+**A repository is paused and does not restart.** That is deliberate: auto-pause after
+three consecutive failures, and pause from the panel, both require an explicit resume.
 
-Protocol and implementation details (transport route, request/response shapes,
-state-machine internals, persistence precedence) are for maintainers only:
-[docs/DESIGN.md](docs/DESIGN.md).
+**Does it write without asking?** It claims cards and commits through the normal Hive and
+git flows of the repository. The acceptance command comes from the card, i.e. from the
+repository; treat the repository as trusted input. A read-only deployment cannot claim or
+write cards.
 
-## Tests
+**What survives a DSH restart?** Per-role limits (in `.hive/limits.json`) and the Hive
+state (in git refs) survive. In-memory queues do not: claimed cards return to the board
+after their claim TTL.
+
+**Do I need the Hive panel?** No. The panel is the convenient front-end for limits and
+pause/resume; the supervisor works from `cordis.patch.yml` alone.
+
+## Development
 
 ```bash
-npm test          # or: node --test test/*.test.js
+npm test          # node --test test/*.test.js (89 tests)
+npm run check     # node --check on index.js and lib/
+npm pack --dry-run
 ```
 
-The suite is a pure shim (no DSH process, no real timers, no real CLI) and covers
-the default five-per-role limits, live-only slot accounting with immediate
-refill, queued cards not occupying slots, 0 pausing a role, persisted limits
-taking effect immediately and surviving a restart, invalid limit updates being
-rejected, the state machine, the card round paths, discovery, the command
-allowlist and an architecture guard that the plugin never spawns child
-processes.
+The test suite is a pure shim (no DSH process, no real timers, no real CLI) and covers the
+default five-per-role limits, live-only slot accounting with immediate refill, queued cards
+not occupying slots, 0 pausing a role, persisted limits taking effect immediately and
+surviving a restart, invalid limit updates being rejected, the state machine, card round
+paths, discovery, the command allowlist, and an architecture guard that the plugin never
+spawns child processes.
 
-## Risks / limits
-
-- The hard ceiling is DSH's `subagent.maxActiveSubagents` plus provider rate
-  limits; those cards wait and retry, so very large limits do not increase real
-  throughput by themselves. Token cost grows with concurrency.
-- Cards waiting in a repository's queue hold their Hive claim; if the wait
-  outlives the claim TTL (`ttl`, default 5m) the claim expires and the card can
-  be reclaimed. Raise `ttl` for very large queues.
-- Workers need a live DSH agent as their parent. If no session is live, the
-  repository waits (and says why in the panel) instead of failing.
-- Supervisor work is agentless with respect to sandbox mode: the deployment's
-  default policy applies with the repository pinned as the workspace root. A
-  read-only deployment therefore cannot claim/write cards.
-- A card's acceptance command is repository-controlled shell executed under the
-  same sandbox policy; treat the repository as trusted input.
-- Queues are in memory; after a DSH restart, claimed cards return to the board
-  after their claim TTL.
-- `hive-tasks` must be on the host PATH or configured explicitly.
+The protocol is specified in [SPEC.md](SPEC.md); implementation notes are in
+[docs/DESIGN.md](docs/DESIGN.md).
 
 ## License
 
-MIT
+MIT © Tommy. See [LICENSE](LICENSE).

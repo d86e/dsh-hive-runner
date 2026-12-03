@@ -1,0 +1,6 @@
+.github/
+test/
+*.log
+.DS_Store
+coverage/
+.editorconfig

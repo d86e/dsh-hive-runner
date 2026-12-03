@@ -1,34 +1,54 @@
 {
   "name": "dsh-hive-runner",
   "version": "0.6.0",
-  "description": "DSH host plugin for Hive: a resident, demand-driven repository supervisor, Hive tools, and a status/pause API.",
+  "description": "DSH host plugin for Hive: a resident supervisor that runs one DSH subagent per ready task card, with per-role worker limits, pause/resume and Hive tools.",
   "type": "module",
   "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
   "files": [
     "index.js",
     "lib",
     "docs",
     "cordis.patch.yml",
+    "SPEC.md",
     "README.md",
-    "README.zh-CN.md"
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "check": "node --check index.js && ls lib/*.js | xargs -n 1 node --check"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": "*"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "hive",
+    "agents",
+    "swarm",
+    "supervisor",
+    "subagent",
+    "task-queue",
+    "multi-agent"
+  ],
+  "license": "MIT",
+  "author": "Tommy <thf85@qq.com>",
+  "publishConfig": {
+    "access": "public"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
-  },
-  "keywords": [
-    "dsh-plugin",
-    "hive",
-    "agents",
-    "swarm",
-    "supervisor"
-  ],
-  "license": "MIT"
+  }
 }

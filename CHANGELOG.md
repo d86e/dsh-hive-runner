@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format is
+based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
+iterations of the plugin before this repository was published.
+
+## [0.6.0] - 2026-12-04
+
+### Added
+
+- Merge-on-commit enforcement: every round preflights `<repo>/.git/hooks/pre-commit`,
+  a missing or non-moc hook is a deferrable environment error (backoff, no card failure,
+  no auto-pause), and a card is only recorded done when HEAD moved through that hook.
+- Hive-consensus worker protocol: worker prompts carry mandatory guard/commit/release
+  rules, the supervisor co-signs the card scope with `hive guard` before starting a
+  worker and injects `hive recall` lessons for that scope, and a scope held by another
+  agent fails only that card with the holder information.
+- Freeze mode: non-fix cards are left on the Hive board instead of being failed while
+  the repository is frozen; per-repository status reports `environmentError`, `mode`,
+  `frozenSkipped` and `lastSkipReason`.
+- A resident `HiveSupervisor` in the DSH host process: ticks every 30 s, reads the
+  ready cards of every configured repository and drains one repository at a time, while
+  the Web UI can be closed and DSH keeps running.
+- One DSH subagent worker per card, with live-only per-role slot accounting: a waiting
+  card does not occupy a slot and a finished worker frees it immediately.
+- Per-role worker limits (default 5 live workers per role; 0 pauses a role), editable
+  from the Hive panel's Runner tab, persisted to `<repo>/.hive/limits.json` and hot
+  reloaded on change.
+- Per-repository pause/resume, exponential backoff when idle or failing, and auto-pause
+  after three consecutive round exceptions (manual resume required).
+- Repository discovery for initialised Hive repositories (`refs/hive/v1`) under
+  configured roots, bounded by depth.
+- Model-facing tools: `hive_run_round`, `hive_tasks_ready`, `hive_board` and
+  `hive_supervisor_status`; plus a same-origin status/control route used by the panel.
+- 89 tests (`node --test`) with a pure shim: no DSH process, no real timers and no real
+  CLI, including an architecture guard that the plugin never spawns child processes.
+
+### Changed
+
+- Card rounds run as DSH subagents through the harness instead of child processes.
+- Role limits are read from the panel's persisted file first, then plugin config, then
+  the per-role defaults.

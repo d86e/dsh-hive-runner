@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: node 22 on ubuntu-latest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tool versions
+        run: node -v && npm -v
+      - name: Unit tests
+        run: npm test
+      - name: Static checks
+        run: npm run check
+      - name: Package contents
+        run: npm pack --dry-run
