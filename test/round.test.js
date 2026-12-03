@@ -360,6 +360,7 @@ test('renderPrompt carries scope, acceptance and the no-done rule', () => {
   assert.match(prompt, /# Task card-9: Fix the thing/);
   assert.match(prompt, /## Scope \(edit only these paths\)/);
   assert.match(prompt, /- src\/b\.ts/);
+  assert.match(prompt, /--task card-9/, 'the worker announces with the card id so it cannot overlap with itself');
   assert.match(prompt, /## Acceptance \(the runner will run this\)/);
   assert.match(prompt, /Make tests pass/);
   assert.match(prompt, /previous attempt broke/);
@@ -369,6 +370,7 @@ test('prompt carries the announcement and merge-on-commit rules and no exclusive
   const prompt = renderPrompt(card('card-9'));
   for (const needle of [
     'hive guard',
+    '--task card-9',
     'resource:',
     'overlaps',
     'Keep working',

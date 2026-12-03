@@ -211,9 +211,11 @@ Per card:
    the card. Writing lessons (`hive lesson add`) and reading them at the start are a
    pair: a lesson nobody reads does not compound.
 3. The worker prompt hard-codes the consensus rules (announce every scope entry
-   including `resource:` keys; treat overlaps as information only, keep working and do
-   not shrink the scope; clear your own announcements before finishing; never delete
-   another agent's announcements) and the commit rules (plain `git commit` only, never
+   including `resource:` keys with `--task <card id>` and the runner's claim identity,
+   so the worker's announcement belongs to this card and can never be mistaken for
+   another writer's; treat overlaps as information only, keep working and do not shrink
+   the scope; clear your own announcements before finishing; never delete another
+   agent's announcements) and the commit rules (plain `git commit` only, never
    `--no-verify`/history rewrites, resolve hook conflicts in place keeping both sides).
 4. Every Hive/git shell command carries `HIVE_AGENT=<claim identity>` in its
    environment; every per-card Hive command (`claim`, `guard`, `done`, `fail`,

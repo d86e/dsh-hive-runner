@@ -18,7 +18,9 @@ iterations of the plugin before this repository was published.
   treated as information: the worker keeps working and merge-on-commit three-way
   merges the concurrent edits at commit time (unresolved conflicts stay as markers).
 - Worker prompt rewritten for announcements: announce every scope entry (including
-  `resource:` keys) with `hive guard` before starting, treat overlaps as information
+  `resource:` keys) with `hive guard --task <card id>` before starting — the task id
+  ties the worker's own announcement to the card, so a retry or a re-announcement never
+  reports itself as an overlap — treat overlaps as information
   only, and keep the release/lesson/commit/finish rules. The old "guard exits 2" stop
   rule, the `HIVE_AGENT`-on-every-command rule and the "lease enforcement skipped"
   warning are gone; the repository hook is owned by merge-on-commit and needs no
