@@ -5,6 +5,8 @@ import {
   buildCommand,
   createCommands,
   HiveCommandError,
+  missingBinary,
+  npxFallbackCommand,
   quote,
   tail,
 } from '../lib/commands.js';
@@ -25,7 +27,7 @@ function fakeShell(options = {}) {
     async execute(spec) {
       specs.push(spec);
       const result = {
-        exitCode: options.exitCode ?? 0,
+        exitCode: typeof options.exitCode === 'function' ? options.exitCode(spec) : (options.exitCode ?? 0),
         signal: null,
         timedOut: options.timedOut ?? false,
         aborted: false,
@@ -225,4 +227,53 @@ test('recall parses lessons and release passes quoted scope keys', async () => {
   const renewCommands = createCommands({ ctx: fakeCtx({ shell: renewShell.shell }), config: consensusConfig });
   await renewCommands.renew('/repo', ['src/a.ts'], { agent: 'dsh', ttl: '5m' });
   assert.match(renewShell.specs[0].command, /hive renew 'src\/a\.ts' --agent 'dsh' --ttl '5m'/);
+});
+
+test('a bare PATH bin gets an npx fallback; an absolute bin is never replaced', () => {
+  const bins = { tasks: 'hive-tasks', hive: 'hive', git: 'git' };
+  assert.equal(
+    npxFallbackCommand('ready', { limit: 2 }, bins),
+    "'npx' '-y' '-p' 'hive-tasks' 'hive-tasks' ready --json --limit 2",
+  );
+  assert.equal(
+    npxFallbackCommand('mode', {}, bins),
+    "'npx' '-y' '-p' 'hive-consensus' 'hive' mode",
+  );
+  assert.equal(npxFallbackCommand('head', {}, bins), null, 'git is not a Hive bin');
+  assert.equal(npxFallbackCommand('acceptance', { command: 'npm test' }, bins), null, 'the card acceptance command is not a Hive bin');
+  assert.equal(
+    npxFallbackCommand('ready', {}, { ...bins, tasks: '/abs/hive-tasks' }),
+    null,
+    'an explicit absolute bin must never be replaced',
+  );
+  assert.equal(missingBinary({ exitCode: 127, stderr: '' }), true);
+  assert.equal(missingBinary({ exitCode: 2, stderr: 'lease held' }), false);
+});
+
+test('a missing Hive bin is retried once through npx and the total miss carries a hint', async () => {
+  const retried = fakeShell({
+    exitCode: (spec) => (spec.command.startsWith("'npx'") ? 0 : 127),
+    stderr: (spec) => (spec.command.startsWith("'npx'") ? '' : 'bash: line 1: hive-tasks: command not found'),
+    stdout: JSON.stringify([{ id: 'card-1' }]),
+  });
+  const commands = createCommands({ ctx: fakeCtx({ shell: retried.shell }), config: consensusConfig });
+  assert.deepEqual(await commands.ready('/repo'), [{ id: 'card-1' }]);
+  assert.equal(retried.specs.length, 2, 'one PATH attempt plus one npx attempt');
+  assert.equal(retried.specs[0].command, 'hive-tasks ready --json');
+  assert.equal(retried.specs[1].command, "'npx' '-y' '-p' 'hive-tasks' 'hive-tasks' ready --json");
+
+  const absent = fakeShell({ exitCode: 127, stderr: 'bash: line 1: hive-tasks: command not found' });
+  const missing = createCommands({ ctx: fakeCtx({ shell: absent.shell }), config: consensusConfig });
+  await assert.rejects(missing.ready('/repo'), (error) => {
+    assert.equal(error.code, 'hive/exec-failed');
+    assert.match(error.message, /npm i -g hive-tasks/);
+    assert.match(error.message, /tasksBin/);
+    return true;
+  });
+  assert.equal(absent.specs.length, 2);
+
+  const pinned = fakeShell({ exitCode: 127, stderr: 'bash: /abs/hive-tasks: No such file or directory' });
+  const pinnedCommands = createCommands({ ctx: fakeCtx({ shell: pinned.shell }), config: { ...consensusConfig, tasksBin: '/abs/hive-tasks' } });
+  await assert.rejects(pinnedCommands.ready('/repo'), /npm i -g hive-tasks/);
+  assert.equal(pinned.specs.length, 1, 'an absolute bin is not retried through npx');
 });

@@ -3,7 +3,7 @@
 ## Supported versions
 
 Only the latest release receives fixes. The plugin targets DSH 0.2.2-rc.5 and is
-tested on Node 22.
+tested on Node 22.19.
 
 ## Reporting a vulnerability
 

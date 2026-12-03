@@ -34,35 +34,39 @@
 
 ## 环境要求
 
-- DSH 0.2.2-rc.5，`desktop` 或 `web` profile——插件按这个版本开发；Node 22 或更新。
+- DSH 0.2.2-rc.5，`desktop` 或 `web` profile——插件按这个版本开发；Node 22.19 或更新。
 - [hive](https://github.com/d86e/hive) 与 [hive-tasks](https://github.com/d86e/hive-tasks)。
-  `hive-tasks` 必须能被 DSH 宿主进程找到：在 PATH 上，或配置 `tasksBin`。
+  `hive-tasks` 和 `hive` 默认按 PATH 名调用，shell 找不到时自动用 `npx` 重试；`tasksBin`/`hiveBin` 可以显式固定可执行文件。
 - 已经用 Hive 初始化过的仓库（`hive init`），除非开启自动发现。
 - [Hive 面板](https://github.com/d86e/dsh-hive-panel)不是必须的，但它是改上限、暂停/恢复仓库最方便的方式。
 
 ## 安装
 
-装到启动目标 DSH 宿主所用的 profile 里。**desktop** profile 由 DSH Desktop 应用管理，`dsh plugin --profile desktop ...` 会拒绝修改，需要手动编辑：
+装到启动目标 DSH 宿主所用的 profile 里。请使用与 DSH 运行时同版本的 `dsh` CLI（本插件声明兼容 DSH 0.2.2-rc.5）：
 
-1. 在 `~/.dsh/profiles/desktop/package.json` 里加依赖和 bundle：
+1. **完全退出 DSH Desktop。** `desktop` profile 归桌面应用管理，应用运行时是锁住的。
+   如果桌面应用从没打开过，先启动一次让它生成 `~/.dsh/profiles/desktop/package.json`，再退出。
 
-   ```diff
-     "dependencies": {
-   +    "dsh-hive-runner": "link:/path/to/dsh-hive-runner",
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [
-   +       "dsh-hive-runner"
-         ]
-       }
-     }
+2. **把插件装进 profile。** `dsh` 和 `pnpm` 需要在 PATH 上；命令会同时更新
+   `dependencies` 和 `dsh.profile.bundles`：
+
+   ```bash
+   dsh plugin --profile desktop add dsh-hive-runner
    ```
 
-2. 执行 `cd ~/.dsh/profiles/desktop && pnpm install`。
+   CLI profile（例如 `web`）用 `dsh plugin --profile web add dsh-hive-runner`，
+   重启方式换成 `dsh web`。
+
 3. 在该 profile 的 `cordis.patch.yml` 的 `hive-runner` 条目里配置仓库，重启 DSH，打开 Hive 面板的 **Runner** 标签页。
 
-CLI profile（例如 `web`）也可以用 `dsh plugin --profile web add /path/to/dsh-hive-runner`，确认 `dsh.profile.bundles` 里列出了 `dsh-hive-runner`。
+<details>
+<summary>手工改 profile（效果相同，仅在 CLI 不可用时使用）</summary>
+
+在 DSH Desktop 退出时，把 `"dsh-hive-runner": "^0.6.2"` 加进 profile 的
+`dependencies`、把 `dsh-hive-runner` 加进 `dsh.profile.bundles`，然后
+`cd ~/.dsh/profiles/desktop && pnpm install`。
+
+</details>
 
 ## 五分钟上手
 
@@ -127,14 +131,14 @@ CLI profile（例如 `web`）也可以用 `dsh plugin --profile web add /path/to
 | `agent` / `ttl` | `dsh` / `5m` | claim 身份 / 租约 TTL |
 | `provider` | `spawn` | 卡片 worker 使用的 DSH subagent provider |
 | `parentSession` | `null` | 可选的、作为 worker parent 的 live session |
-| `tasksBin` / `hiveBin` | `null` | 显式指定 `hive-tasks` / `hive` 可执行文件（PATH 名或绝对路径） |
+| `tasksBin` / `hiveBin` | `null` | 显式指定 `hive-tasks` / `hive` 可执行文件（PATH 名或绝对路径）。默认用 PATH 名，找不到时用 `npx -y -p hive-tasks` / `npx -y -p hive-consensus` 重试一次 |
 | `gitBin` | `git` | git 可执行文件 |
 | `cliTimeoutMs` / `headTimeoutMs` / `acceptanceTimeoutMs` | `120000` / `30000` / `900000` | 命令超时 |
 | `debug` | `false` | supervisor 详细日志 |
 
 `roleConcurrency` 只是初始值和兜底；面板写入 `.hive/limits.json` 的每仓库数值优先。也可以在这份配置里用绝对路径 key 写仓库级默认值，例如 `{ "/abs/repo": { "coder": 3 } }`。
 
-`hive-tasks` 必须在 DSH 宿主进程的 `PATH` 里（或配置 `tasksBin`）。DSH 的 shell 服务不可用时插件会直接报错，不会绕过 sandbox。
+`hive-tasks` 和 `hive` 默认从 DSH shell 的 `PATH` 解析。PATH 找不到时，supervisor 会把同一条命令用 `npx -y -p <hive-tasks|hive-consensus>` 重试一次；仍然失败时错误里带安装提示（`npm i -g ...` 和该设置的 `tasksBin`/`hiveBin`）。首次使用需要联网让 npx 填充缓存；离线机器请全局安装或把 `tasksBin`/`hiveBin` 固定成绝对路径。DSH 的 shell 服务不可用时插件会直接报错，不会绕过 sandbox。
 
 ## 架构
 

@@ -59,39 +59,44 @@ the plugin never spawns processes outside the harness.
 - DSH 0.2.2-rc.5 with the `desktop` or `web` profile — the version the plugin is
   developed against. Node 22 or newer.
 - The [hive](https://github.com/d86e/hive) and
-  [hive-tasks](https://github.com/d86e/hive-tasks) packages. `hive-tasks` must be
-  reachable from the DSH host process, either on its PATH or via `tasksBin`.
+  [hive-tasks](https://github.com/d86e/hive-tasks) packages. `hive-tasks` and `hive`
+  are called by their PATH names by default and retried through `npx` when the shell
+  cannot find them; `tasksBin`/`hiveBin` pin an explicit executable instead.
 - Repositories already initialised with Hive (`hive init`), unless you enable discovery.
 - The [Hive panel](https://github.com/d86e/dsh-hive-panel) is not required, but it is the
   easiest way to change limits and pause/resume a repository.
 
 ## Install
 
-Install into the profile that boots the DSH host where the supervisor should run. The
-**desktop** profile is managed by the DSH Desktop app, so
-`dsh plugin --profile desktop ...` refuses to edit it; edit it by hand:
+Install into the profile that boots the DSH host where the supervisor should run. Use the
+`dsh` CLI of the same version as the DSH runtime (this plugin declares compatibility with
+DSH 0.2.2-rc.5):
 
-1. In `~/.dsh/profiles/desktop/package.json`, add the dependency and the bundle:
+1. **Quit DSH Desktop completely.** The `desktop` profile belongs to the Desktop app and
+   is locked while it runs. If the app has never been opened, start it once so it creates
+   `~/.dsh/profiles/desktop/package.json`, then quit.
 
-   ```diff
-     "dependencies": {
-   +    "dsh-hive-runner": "link:/path/to/dsh-hive-runner",
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [
-   +       "dsh-hive-runner"
-         ]
-       }
-     }
+2. **Install the plugin into the profile.** `dsh` and `pnpm` must be on PATH; the
+   command updates both `dependencies` and `dsh.profile.bundles`:
+
+   ```bash
+   dsh plugin --profile desktop add dsh-hive-runner
    ```
 
-2. Run `cd ~/.dsh/profiles/desktop && pnpm install`.
+   For a CLI profile such as `web`, use
+   `dsh plugin --profile web add dsh-hive-runner` and restart with `dsh web`.
+
 3. Add your repositories to the `hive-runner` entry in that profile's
    `cordis.patch.yml`, restart DSH, and open the Hive panel's **Runner** tab.
 
-For a CLI profile such as `web`, `dsh plugin --profile web add /path/to/dsh-hive-runner`
-also works; check that `dsh.profile.bundles` lists `dsh-hive-runner`.
+<details>
+<summary>Manual profile edit (same result, only needed when the CLI is unavailable)</summary>
+
+While DSH Desktop is not running, add `"dsh-hive-runner": "^0.6.2"` to the profile's
+`dependencies`, add `dsh-hive-runner` to `dsh.profile.bundles`, then
+`cd ~/.dsh/profiles/desktop && pnpm install`.
+
+</details>
 
 ## Five-minute quickstart
 
@@ -176,7 +181,7 @@ accepted as plugin `config`. User-facing keys:
 | `agent` / `ttl` | `dsh` / `5m` | Identity and lease TTL for claims |
 | `provider` | `spawn` | DSH subagent provider used for workers |
 | `parentSession` | `null` | Optional live session used as the parent for workers |
-| `tasksBin` / `hiveBin` | `null` | Explicit `hive-tasks` / `hive` executables (PATH name or absolute path) |
+| `tasksBin` / `hiveBin` | `null` | Explicit `hive-tasks` / `hive` executables (PATH name or absolute path). Default: the PATH name, retried once through `npx -y -p hive-tasks` / `npx -y -p hive-consensus` when missing |
 | `gitBin` | `git` | Git executable |
 | `cliTimeoutMs` / `headTimeoutMs` / `acceptanceTimeoutMs` | `120000` / `30000` / `900000` | Command timeouts |
 | `debug` | `false` | Verbose supervisor logging |
@@ -186,9 +191,13 @@ values in `.hive/limits.json` take precedence for the roles they contain.
 Repository-specific defaults can also be written in the config with absolute-path keys,
 for example `{ "/abs/repo": { "coder": 3 } }`.
 
-`hive-tasks` must be resolvable from the DSH host's `PATH` (or configured as
-`tasksBin`). If DSH's shell service is unavailable the plugin fails loudly instead of
-bypassing the sandbox.
+`hive-tasks` and `hive` are resolved from the DSH shell's `PATH` by default. When a
+PATH lookup misses, the supervisor retries the same command once through `npx -y -p
+<hive-tasks|hive-consensus>`; if that also fails, the error carries an install hint
+(`npm i -g ...` plus the `tasksBin`/`hiveBin` key to set). First use needs network
+access for npx to populate its cache; on an offline machine install the CLIs globally or
+pin `tasksBin`/`hiveBin` to absolute paths. If DSH's shell service is unavailable the
+plugin fails loudly instead of bypassing the sandbox.
 
 ## Architecture
 

@@ -72,6 +72,9 @@
         # Tool default repository when a tool call does not pass `repo`.
         cwd: null
         # Binaries (absolute path or PATH name); the HIVE_*_BIN env vars win.
+        # Default null means the PATH name (hive-tasks / hive); a missing PATH
+        # name is retried once through npx (-y -p hive-tasks / -p hive-consensus).
+        # An explicit absolute path is used as-is and never replaced.
         tasksBin: null
         hiveBin: null
         gitBin: git

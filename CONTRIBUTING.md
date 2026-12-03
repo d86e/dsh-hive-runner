@@ -22,7 +22,7 @@ cd dsh-hive-runner
 npm test
 ```
 
-Node 22 or newer. There is nothing to install: the only dependency is the DSH peer.
+Node 22.19 or newer. There is nothing to install: the only dependency is the DSH peer.
 
 Layout: `index.js` is the Cordis plugin entry (config, supervisor service, route,
 tools); `lib/` holds discovery, limits, queue, round, shell and the supervisor state
