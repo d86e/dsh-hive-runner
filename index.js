@@ -114,7 +114,7 @@ export function apply(ctx, config = {}) {
       ttl: { type: 'string', description: 'Claim TTL, for example 5m.' },
       agent: { type: 'string', description: 'Identity used for claims. Default: config.agent.' },
     },
-    output: { schema: { type: 'string' } },
+    output: { schema: { type: 'string' }, render: (_args, value) => String(value) },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
       const signal = exec?.signal;
@@ -156,7 +156,7 @@ export function apply(ctx, config = {}) {
       role: { type: 'string', description: 'Filter by Hive role, for example coder or tester.' },
       limit: { type: 'number', description: 'Maximum number of cards.' },
     },
-    output: { schema: { type: 'string' } },
+    output: { schema: { type: 'string' }, render: (_args, value) => String(value) },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
       const cards = await commands.ready(repo, {
@@ -175,7 +175,7 @@ export function apply(ctx, config = {}) {
     parameters: {
       repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
     },
-    output: { schema: { type: 'string' } },
+    output: { schema: { type: 'string' }, render: (_args, value) => String(value) },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
       const board = await commands.board(repo, { signal: exec?.signal, session: exec?.agent?.session });
@@ -189,7 +189,7 @@ export function apply(ctx, config = {}) {
       'Show the resident Hive supervisor state: per-repository state (idle/running/backoff/paused), '
       + 'last round time, last error, in-flight flag and pause reason. Same data as GET /api/hive-runner?op=status.',
     parameters: {},
-    output: { schema: { type: 'string' } },
+    output: { schema: { type: 'string' }, render: (_args, value) => String(value) },
     execute: async () => JSON.stringify(supervisor.status(), null, 2),
   }));
 }
