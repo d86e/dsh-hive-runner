@@ -1,21 +1,215 @@
 # dsh-hive-runner
 
-A DSH host plugin for [Hive](https://github.com/d86e/hive). It adds three tools to every agent:
+A DSH host plugin for [Hive](https://github.com/d86e/hive). It turns the old
+"one tool call = one round" runner into a **resident supervisor**: a Cordis
+service with an effect-owned timer that keeps taking Hive cards for a registry
+of repositories while the Web UI is closed.
 
-| Tool | Does |
+No extra HTTP server, no extra port: the plugin uses DSH's own shell seam
+(`ctx.shell`), subagent seam (`ctx.subagents`) and same-origin Connection
+Fetch route. It never imports `node:child_process`, because spawning directly
+would bypass the sandbox, session policy, credential scrubbing, output caps and
+cancellation (see `dsh-hive-panel/docs/RESEARCH.md` §1).
+
+English | [中文](README.zh-CN.md)
+
+## What it adds
+
+| Surface | Purpose |
 | --- | --- |
-| `hive_run_round` | `hive-run --once`: triage, claim, spawn, verify, record |
-| `hive_tasks_ready` | `hive-tasks ready --json` |
-| `hive_board` | `hive board --json` |
+| `HiveSupervisor` (`ctx.hiveSupervisor`) | Resident, repository-scoped scheduler: tick, run one round, back off, auto-pause |
+| `GET /api/hive-runner?op=status` | Per-repository `{ repo, state, lastRoundAt, lastError, inFlight, paused }` |
+| `POST /api/hive-runner?op=pause` | Pause one repository (`repo` in the JSON body or query string) |
+| `POST /api/hive-runner?op=resume` | Resume one repository and clear its failure budget |
+| `hive_run_round` tool | Run one round now in one repository (model-triggered) |
+| `hive_tasks_ready` tool | `hive-tasks ready --json` |
+| `hive_board` tool | `hive board --json` |
+| `hive_supervisor_status` tool | Same payload as `op=status` |
+
+## Supervisor semantics
+
+A round = read ready cards → claim each → run it as a DSH subagent → verify that
+HEAD moved and that the card's acceptance command passes → record `done`/`fail`.
+All Hive/git commands go through `ctx.shell` with an allowlist:
+`hive-tasks ready|claim|show|done|fail --json` (plus the fixed
+`git rev-parse HEAD` probe and the card's own acceptance command).
+
+Per repository, one round at a time. Distinct repositories may run concurrently
+up to `maxConcurrentRepos` (default 2).
+
+```text
+        new / resume
+             │
+             ▼
+          ┌──────┐  tick due + ready cards   ┌─────────┐  round ok   ┌──────┐
+          │ idle │ ───────────────────────▶ │ running │ ──────────▶ │ idle │
+          └──────┘                            └─────────┘             └──────┘
+             │                                  │   ▲
+             │ tick due, no ready cards         │   │ exception (1st, 2nd)
+             ▼                                  ▼   │
+          ┌─────────┐  idleBackoffMs 120s   ┌─────────┐
+          │ backoff │ ◀──────────────────── │ running │
+          └─────────┘                      └─────────┘
+                                                │ 3 consecutive exceptions
+                                                ▼
+                                           ┌────────┐  POST ?op=resume
+                                           │ paused │ ──────────────▶ idle
+                                           └────────┘
+```
+
+| State | Meaning | Next attempt |
+| --- | --- | --- |
+| `idle` | Registered, waiting; last round succeeded or nothing ran yet | next tick after `intervalMs` (30 s) |
+| `running` | One round in flight for this repository (`inFlight: true`) | when it settles |
+| `backoff` | No ready cards, or the last round threw | no cards: `idleBackoffMs` (120 s); exception: `min(idleBackoffMs, intervalMs·2^failures)` → 60 s, 120 s |
+| `paused` | Skipped by every tick until a human resumes it | none |
+
+- **Pause** a repository in three ways: config `paused: ["/abs/repo"]` at load,
+  `POST /api/hive-runner?op=pause`, or automatically after
+  `maxConsecutiveFailures` (default 3) consecutive **round exceptions**.
+- **Resume** with `POST /api/hive-runner?op=resume` (body/query `repo`). Resume
+  clears `consecutiveFailures` and `lastError`. An auto-paused repository never
+  resumes itself: that is the point of the failure budget.
+- Card-level failures are **not** round exceptions: a card that produces no
+  commit or fails acceptance is recorded as `fail` and the round continues.
+- Environmental errors (no live DSH agent to parent a subagent, no subagent
+  provider) are **deferrable**: they set `lastError` and back off for
+  `idleBackoffMs`, but do not count towards auto-pause.
+- The supervisor starts with one immediate tick, then one tick every
+  `intervalMs`. Per-repository due times mean a long round in one repository
+  never blocks another.
+- The timer lives in a Cordis effect, so it follows the host plugin lifecycle:
+  it keeps running when the browser tab closes and stops when the plugin unloads.
+
+### Why a live agent can matter
+
+DSH's subagent seam parents every child on an Agent. Tool-triggered rounds use
+the calling agent. Supervisor rounds have no tool call, so they use
+`parentSession` when configured, otherwise the first live agent. If no session
+is live, the round is deferred (status `lastError` explains it, state
+`backoff`, no auto-pause) until a session opens. Opening a DSH session restores
+work without touching the supervisor.
+
+## Relation to `hive-run --watch`
+
+`hive-run --watch` loops inside one CLI process over one repository, with its own
+short backoff. This plugin does **not** invoke `--watch` and does not modify the
+`hive-runner` CLI. The supervisor owns the cadence: 30 s tick, 120 s idle
+backoff, per-repository state, failure budget, pause API. `hive-run --once` is
+still available manually; do not run it against the same repository while the
+supervisor is active (claims/leases keep it safe, but the work is duplicated).
+
+## Configuration
+
+Defaults live in [`cordis.patch.yml`](cordis.patch.yml) with comments; the same
+keys are accepted as plugin `config`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `repos` | `[]` | Absolute repository paths to drive |
+| `autoDiscover` | `false` | Scan `discoverRoots` for repos whose git dir has `refs/hive/v1` |
+| `discoverRoots` | `[]` | Absolute roots to scan; empty = parents of `repos` |
+| `discoverDepth` | `3` | Bounded scan depth; `node_modules`/`.git` are skipped |
+| `discoverIntervalMs` | `600000` | Re-discovery period |
+| `intervalMs` | `30000` | Tick period |
+| `idleBackoffMs` | `120000` | No-work backoff per repository |
+| `maxConcurrentRepos` | `2` | Cross-repository concurrency cap (one round per repo) |
+| `maxConsecutiveFailures` | `3` | Round exceptions before auto-pause |
+| `paused` | `[]` | Absolute repositories paused at load |
+| `agent` / `ttl` | `dsh` / `5m` | Claim identity / claim TTL |
+| `concurrency` | `3` | Ready cards read per round |
+| `provider` | `spawn` | Subagent provider used for card workers |
+| `parentSession` | `null` | Pin supervisor rounds to one live session |
+| `cwd` | `process.cwd()` | Default repository for tool calls without `repo` |
+| `tasksBin` / `hiveBin` / `gitBin` | PATH | Binary overrides; `HIVE_TASKS_BIN` / `HIVE_BIN` win over the first two |
+| `cliTimeoutMs` / `headTimeoutMs` / `acceptanceTimeoutMs` | `120000` / `30000` / `900000` | Command timeouts |
+| `debug` | `false` | Verbose supervisor logging |
+
+`hive-tasks` must be resolvable from the DSH host's `PATH` (or point
+`tasksBin` / `HIVE_TASKS_BIN` at it). The plugin fails loud if `ctx.shell` is
+missing instead of falling back to `child_process`.
+
+## Observability and control
+
+```bash
+# Status (same-origin, authenticated DSH Web session)
+curl -s 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=status' | jq
+
+# Pause one repository
+curl -s -X POST 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=pause' \
+  -H 'content-type: application/json' \
+  -d '{"repo":"/abs/repo"}'
+
+# Resume one repository (query parameter form)
+curl -s -X POST 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=resume&repo=%2Fabs%2Frepo'
+```
+
+`op=status` response (one entry per repository; extra diagnostic fields included):
+
+```json
+{
+  "ok": true,
+  "op": "status",
+  "started": true,
+  "intervalMs": 30000,
+  "idleBackoffMs": 120000,
+  "maxConcurrentRepos": 2,
+  "maxConsecutiveFailures": 3,
+  "lastTickAt": "2026-12-04T00:00:00.000Z",
+  "lastDiscoverError": null,
+  "repos": [
+    {
+      "repo": "/abs/repo",
+      "state": "backoff",
+      "lastRoundAt": "2026-12-04T00:00:01.000Z",
+      "lastError": null,
+      "inFlight": false,
+      "paused": false,
+      "pausedBy": null,
+      "pausedReason": null,
+      "nextAttemptAt": "2026-12-04T00:02:00.000Z",
+      "consecutiveFailures": 0,
+      "lastCards": 0,
+      "lastResults": 0
+    }
+  ]
+}
+```
+
+Unknown `op` → `400`. Missing `repo` → `400`. Unknown `repo` → `404`.
 
 ## Install
 
 ```bash
 dsh plugin --profile desktop add /path/to/dsh-hive-runner
-# restart DSH, then ask an agent: "run a hive round"
+# restart DSH, then configure repos (config.repos or autoDiscover)
 ```
 
-Binaries come from PATH by default; override with `HIVE_RUN_BIN`, `HIVE_TASKS_BIN`, `HIVE_BIN`.
+## Tests
+
+```bash
+npm test          # or: node --test test/*.test.js
+```
+
+The suite is a pure shim (no DSH process, no timers, no real CLI) and covers the
+tick decisions (ready → run, empty → backoff, paused → skip, 3 failures →
+auto-pause), pause/resume routing, the command allowlist and quoting, discovery,
+the round runner (done/fail paths), and an architecture guard that the plugin
+never spawns child processes.
+
+## Risks / limits
+
+- Depends on DSH 0.2.2-rc.* public host APIs (`ctx.shell`, `ctx.subagents`,
+  `ctx.tools`, `connection.fetch.register`); re-run the suite on DSH upgrades.
+- Supervisor rounds are agentless: the deployment sandbox default applies, with
+  the repository pinned as the policy workspace root. A `read-only` deployment
+  mode makes claim/write commands fail (recorded in `lastError`), by design.
+- Card workers need a live parent Agent (see above); without one rounds defer.
+- A card's `acceptance` command is repository-controlled shell, run under the
+  same sandbox policy; treat the repository as trusted input.
+- The claim TTL (`ttl`, default 5m) is not renewed while a subagent runs; raise
+  `ttl` for long cards.
+- `hive-tasks` must be on the host PATH or configured explicitly.
 
 ## License
 

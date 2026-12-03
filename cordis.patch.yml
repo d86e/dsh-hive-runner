@@ -1,5 +1,66 @@
-# dsh-hive-runner — DSH host half: a tool that starts one Hive round.
+# dsh-hive-runner — DSH host half for Hive.
+#
+# The plugin registers a resident HiveSupervisor (Cordis service + effect-owned
+# timer), three Hive tools plus hive_supervisor_status, and the same-origin
+# observability route /api/hive-runner.
+#
+# Supervisor semantics (see README):
+#   tick every intervalMs; one round per repository at a time; at most
+#   maxConcurrentRepos repositories concurrently; no ready cards -> back off
+#   idleBackoffMs; round exception -> exponential backoff; maxConsecutiveFailures
+#   consecutive exceptions -> auto-paused (POST ?op=resume to clear).
+#
+# This plugin never invokes `hive-run --watch`: it schedules rounds itself.
 - insert:
     - id: hive-runner
       name: dsh-hive-runner
-      config: {}
+      config:
+        # Repository registry: absolute paths. Empty = supervisor idles until a
+        # repository is discovered or added by a future release (status API and
+        # the tools still work).
+        repos: []
+        # Optional auto-discovery: scan discoverRoots (below) for git repositories
+        # whose git dir has refs/hive/v1, bounded by discoverDepth and skipping
+        # node_modules/.git. When discoverRoots is empty, the parent directory of
+        # every configured repo is scanned.
+        autoDiscover: false
+        discoverRoots: []
+        discoverDepth: 3
+        discoverIntervalMs: 600000
+        # Tick period (ms). Per-repository scheduling is independent of this:
+        # a running round or a backoff does not block another repository.
+        intervalMs: 30000
+        # No-work backoff (ms): a repository with no ready cards is skipped this
+        # long instead of re-reading the board on every tick.
+        idleBackoffMs: 120000
+        # Cross-repository concurrency cap. A single repository is always serial.
+        maxConcurrentRepos: 2
+        # Consecutive round exceptions before the repository is auto-paused.
+        # Paused repositories need POST /api/hive-runner?op=resume (or a restart
+        # with the path removed from `paused`).
+        maxConsecutiveFailures: 3
+        # Repositories paused at startup (absolute paths). Manual resume works.
+        paused: []
+        # Claim identity / claim TTL / cards taken per round.
+        agent: dsh
+        ttl: 5m
+        concurrency: 3
+        # Subagent provider used to run card workers (spawn is the shipped
+        # in-process fresh-child backend).
+        provider: spawn
+        # Optional: parent a supervisor round with this live session instead of
+        # the first live agent. Without a live parent agent a round is deferred,
+        # not failed.
+        parentSession: null
+        # Tool default repository when a tool call does not pass `repo`.
+        cwd: null
+        # Binaries (absolute path or PATH name); the HIVE_*_BIN env vars win.
+        tasksBin: null
+        hiveBin: null
+        gitBin: git
+        # Timeouts (ms).
+        cliTimeoutMs: 120000
+        headTimeoutMs: 30000
+        acceptanceTimeoutMs: 900000
+        # Verbose supervisor logging.
+        debug: false

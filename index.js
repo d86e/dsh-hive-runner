@@ -1,131 +1,164 @@
 /**
- * DSH-native Hive runner.
+ * dsh-hive-runner — DSH host half for Hive.
  *
- * One round = read ready cards, claim each, run it as a DSH subagent through
- * ctx.subagents (no child process for the agent), then verify the commit and record it.
- * The hive CLIs are used only for state (ready/claim/show/done/fail).
+ * Owns:
+ *   - `HiveSupervisor`: a resident, repository-scoped scheduler (Cordis service +
+ *     effect-owned timer) that keeps taking Hive cards while the Web UI is closed;
+ *   - `GET /api/hive-runner?op=status`, `POST ?op=pause|resume`: observability and
+ *     manual control over the same-origin Connection Fetch route;
+ *   - four model-facing tools: run one round now, read ready cards, read the
+ *     board, read supervisor status.
+ *
+ * Everything the supervisor/tool does with a shell goes through `ctx.shell`
+ * (allowlisted `hive-tasks ready|claim|show|done|fail`, fixed `git rev-parse
+ * HEAD`, and a card's own acceptance command). This plugin never imports
+ * `node:child_process`: direct spawning would bypass the sandbox, the session
+ * sandbox policy, credential scrubbing, output caps and cancellation.
+ * Card workers are DSH subagents (`ctx.subagents`), not child processes.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { defineTool } from "@deepseek-ai/dsh-tools";
+import { defineTool } from '@deepseek-ai/dsh-tools';
 
-const exec = promisify(execFile);
+import { createCommands } from './lib/commands.js';
+import { normalizeRepoKey, resolveConfig } from './lib/config.js';
+import { discoverRepos } from './lib/discover.js';
+import { createHiveRunnerRoute } from './lib/http.js';
+import { createRoundRunner } from './lib/round.js';
+import { HiveSupervisor } from './lib/supervisor.js';
 
-export const name = "hive-runner";
-export const inject = ["tools", "subagents"];
+export const name = 'hive-runner';
+/** Host services that must exist before the plugin loads. */
+export const inject = ['tools', 'shell', 'subagents'];
 
-const bin = (envName, fallback) => process.env[envName] || fallback;
+/**
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {Record<string, unknown>} [config]
+ */
+export function apply(ctx, config = {}) {
+  const resolved = resolveConfig(config);
+  const commands = createCommands({ ctx, config: resolved });
+  const runner = createRoundRunner({ ctx, config: resolved, commands });
 
-async function cli(file, args, cwd) {
-  const { stdout } = await exec(file, args, { cwd, timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
-  return stdout;
-}
+  const supervisor = new HiveSupervisor({
+    repos: resolved.repos,
+    paused: resolved.paused,
+    intervalMs: resolved.intervalMs,
+    idleBackoffMs: resolved.idleBackoffMs,
+    maxConcurrentRepos: resolved.maxConcurrentRepos,
+    maxConsecutiveFailures: resolved.maxConsecutiveFailures,
+    concurrency: resolved.concurrency,
+    autoDiscover: resolved.autoDiscover,
+    discoverIntervalMs: resolved.discoverIntervalMs,
+    discover: resolved.autoDiscover
+      ? () => discoverRepos({ roots: resolved.discoverRoots, depth: resolved.discoverDepth })
+      : undefined,
+    listReady: runner.listReady,
+    runRound: runner.runRound,
+    logger: console,
+    debug: resolved.debug,
+  });
 
-async function jsonCli(file, args, cwd) {
-  try { return JSON.parse(await cli(file, args, cwd)); } catch { return null; }
-}
+  // Cordis service + effect-owned timer: the supervisor follows the plugin's
+  // lifecycle (host composition), not any browser tab.
+  ctx.provide('hiveSupervisor', supervisor);
+  ctx.effect(() => {
+    supervisor.start();
+    return () => supervisor.stop();
+  });
 
-function renderPrompt(card) {
-  const lines = [
-    "# Task " + card.id + ": " + card.title,
-    "",
-    "You are working as: " + (card.role || "worker") + ".",
-    "",
-  ];
-  if (card.goal) lines.push("## Goal", card.goal, "");
-  if (card.scope && card.scope.length) {
-    lines.push("## Scope (edit only these paths)");
-    for (const entry of card.scope) lines.push("- " + entry);
-    lines.push("");
+  // Optional: the Web/desktop composition provides `connection`. In a headless
+  // CLI composition without it the supervisor still runs and the tools work.
+  ctx.inject(['connection'], (scope) => scope.connection.fetch.register(createHiveRunnerRoute(supervisor)));
+
+  if (resolved.debug) {
+    console.info('[hive-runner] repositories:', resolved.repos.length, 'autoDiscover:', resolved.autoDiscover);
   }
-  if (card.acceptance) lines.push("## Acceptance (the runner will run this)", "    " + card.acceptance, "");
-  if (card.reason) lines.push("## Previous attempt failed with", card.reason, "");
-  lines.push("## How to finish");
-  lines.push("1. Edit only the scope paths.");
-  lines.push("2. Commit before you exit: the runner checks that HEAD moved.");
-  lines.push("3. Do not run hive-tasks done; the runner records it.");
-  return lines.join("\n");
-}
 
-async function verify({ cwd, before, acceptance }) {
-  const head = (await cli("git", ["rev-parse", "HEAD"], cwd)).trim();
-  if (head === before) return { ok: false, reason: "no commit produced" };
-  if (!acceptance) return { ok: true, head };
-  try {
-    await exec("sh", ["-c", acceptance], { cwd, timeout: 15 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 });
-    return { ok: true, head };
-  } catch (error) {
-    return { ok: false, reason: "acceptance failed: " + String(error.stderr || error.message).slice(-300) };
-  }
-}
-
-function apply(ctx, config = {}) {
-  const cwd = config.cwd || process.cwd();
-  const providerName = config.provider || "native";
-
-  async function runRound(args = {}) {
-    const concurrency = Math.max(1, args.concurrency || 3);
-    const ttl = args.ttl || "5m";
-    const agent = args.agent || process.env.HIVE_AGENT || "dsh";
-    const provider = ctx.subagents.getProvider(providerName);
-    if (!provider || typeof provider.start !== "function") {
-      throw new Error("subagent provider " + providerName + " cannot start runs");
-    }
-
-    const ready = (await jsonCli(bin("HIVE_TASKS_BIN", "hive-tasks"), ["ready", "--json", "--limit", String(concurrency)], cwd)) || [];
-    const results = [];
-
-    for (const card of ready) {
-      const claim = await exec(bin("HIVE_TASKS_BIN", "hive-tasks"), ["claim", card.id, "--agent", agent, "--ttl", ttl], { cwd, timeout: 60000 }).catch(() => null);
-      if (!claim) { results.push({ id: card.id, state: "skipped" }); continue; }
-
-      const before = (await cli("git", ["rev-parse", "HEAD"], cwd)).trim();
-      const run = await provider.start({
-        prompt: [{ type: "text", text: renderPrompt(card) }],
-        cwd,
-        signal: ctx.signal,
-      });
-      const outcome = await run.result;
-      await run.dispose();
-
-      const verdict = await verify({ cwd, before, acceptance: card.acceptance });
-      const state = outcome.stopReason === "completed" && verdict.ok ? "done" : "failed";
-      const record = state === "done"
-        ? ["done", card.id, "--sha", verdict.head, "--verdict", "pass"]
-        : ["fail", card.id, "--reason", (verdict.reason || "subagent stopped: " + outcome.stopReason).slice(0, 300)];
-      await exec(bin("HIVE_TASKS_BIN", "hive-tasks"), record, { cwd, timeout: 60000 }).catch(() => null);
-      results.push({ id: card.id, state, record: verdict.head });
-    }
-    return results;
+  /** Resolve the repository a tool call should act on. */
+  function repoOf(args = {}) {
+    if (args.repo === undefined || args.repo === null || args.repo === '') return resolved.cwd;
+    const key = normalizeRepoKey(String(args.repo));
+    if (supervisor.hasRepo(key) || key === resolved.cwd) return key;
+    throw new Error(
+      'repo ' + JSON.stringify(key) + ' is not a configured Hive repository; '
+      + 'add it to config.repos or use the configured cwd ' + JSON.stringify(resolved.cwd),
+    );
   }
 
   ctx.tools.register(defineTool({
-    name: "hive_run_round",
-    description: "Run one Hive round inside DSH: take ready cards, run each as a DSH subagent, verify the commit, record done or fail. Returns per-card results.",
+    name: 'hive_run_round',
+    description:
+      'Run one Hive round now: take ready cards in one repository, run each as a DSH subagent, '
+      + 'verify the commit and the card acceptance, then record done or fail. '
+      + 'Returns per-card results as JSON. The resident supervisor runs these rounds on its own schedule.',
     parameters: {
-      concurrency: { type: "number", description: "Cards per round. Default 3." },
-      ttl: { type: "string", description: "Claim TTL, for example 5m." },
-      agent: { type: "string", description: "Identity for claims." },
+      repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
+      concurrency: { type: 'number', description: 'How many ready cards to take in this round. Default 3.' },
+      ttl: { type: 'string', description: 'Claim TTL, for example 5m.' },
+      agent: { type: 'string', description: 'Identity used for claims. Default: config.agent.' },
     },
-    output: { schema: { type: "string" } },
-    execute: async (args = {}) => JSON.stringify(await runRound(args), null, 2),
+    output: { schema: { type: 'string' } },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      const signal = exec?.signal;
+      const session = exec?.agent?.session;
+      const cards = await runner.listReady(repo, {
+        limit: args.concurrency ?? resolved.concurrency,
+        signal,
+        session,
+      });
+      const results = await runner.runRound({
+        repo,
+        cards,
+        signal,
+        session,
+        parent: exec?.agent,
+        agent: args.agent,
+        ttl: args.ttl,
+      });
+      return JSON.stringify({ repo, results }, null, 2);
+    },
   }));
 
   ctx.tools.register(defineTool({
-    name: "hive_tasks_ready",
-    description: "List the Hive task cards that are ready right now, best first.",
-    parameters: {},
-    output: { schema: { type: "string" } },
-    execute: async () => JSON.stringify((await jsonCli(bin("HIVE_TASKS_BIN", "hive-tasks"), ["ready", "--json"], cwd)) || [], null, 2),
+    name: 'hive_tasks_ready',
+    description: 'List the Hive task cards that are ready right now in one repository, best first.',
+    parameters: {
+      repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
+      limit: { type: 'number', description: 'Maximum number of cards.' },
+    },
+    output: { schema: { type: 'string' } },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      const cards = await commands.ready(repo, {
+        limit: args.limit ?? resolved.concurrency,
+        signal: exec?.signal,
+        session: exec?.agent?.session,
+      });
+      return JSON.stringify(cards, null, 2);
+    },
   }));
 
   ctx.tools.register(defineTool({
-    name: "hive_board",
-    description: "Show which agents are on the Hive board right now.",
+    name: 'hive_board',
+    description: 'Show which agents are on the Hive board right now in one repository.',
+    parameters: {
+      repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
+    },
+    output: { schema: { type: 'string' } },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      const board = await commands.board(repo, { signal: exec?.signal, session: exec?.agent?.session });
+      return JSON.stringify(board, null, 2);
+    },
+  }));
+
+  ctx.tools.register(defineTool({
+    name: 'hive_supervisor_status',
+    description:
+      'Show the resident Hive supervisor state: per-repository state (idle/running/backoff/paused), '
+      + 'last round time, last error, in-flight flag and pause reason. Same data as GET /api/hive-runner?op=status.',
     parameters: {},
-    output: { schema: { type: "string" } },
-    execute: async () => JSON.stringify((await jsonCli(bin("HIVE_BIN", "hive"), ["board", "--json"], cwd)) || [], null, 2),
+    output: { schema: { type: 'string' } },
+    execute: async () => JSON.stringify(supervisor.status(), null, 2),
   }));
 }
-
-export { apply };
