@@ -1002,3 +1002,79 @@ test('a running worker with no output for heartbeatWarnMs is marked heartbeat=wa
   await running;
   assert.equal(runner.activeRuns(REPO).length, 0);
 });
+test('workers are parented to the dedicated supervisor session, not the caller', async () => {
+  const repo = tempRunRepo();
+  try {
+    const dedicated = { id: 'dedicated', session: { id: 'dedicated' } };
+    const { commands } = makeCommands();
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({
+      ctx,
+      config: baseConfig(),
+      commands,
+      parentProvider: async () => ({ agent: dedicated, source: 'dedicated', sessionId: 'dedicated' }),
+    });
+
+    const result = await runner.runCard({
+      repo,
+      card: card('c1'),
+      parent: { id: 'user-session-agent' },
+    });
+    assert.equal(result.state, 'done');
+    assert.equal(starts[0].parent, dedicated, 'activation parent must be the dedicated session');
+    assert.equal(readRun(repo, 'c1').parentSource, 'dedicated');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a fallback live agent is recorded as parentSource=fallback', async () => {
+  const repo = tempRunRepo();
+  try {
+    const live = { id: 'live-agent', session: { id: 'live-session' } };
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx();
+    const runner = makeRunner({
+      ctx,
+      config: baseConfig(),
+      commands,
+      parentProvider: async () => ({ agent: live, source: 'fallback', sessionId: 'live-session' }),
+    });
+
+    await runner.runCard({ repo, card: card('c1') });
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.parentSource, 'fallback');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('live status workers carry parentSource while the card runs', async () => {
+  const dedicated = { id: 'dedicated', session: { id: 'dedicated' } };
+  const controller = new AbortController();
+  const { commands } = makeCommands();
+  const { ctx } = makeCtx({
+    startResult: (request) => new Promise((resolve) => {
+      request.signal?.addEventListener('abort', () => resolve({ stopReason: 'aborted' }), { once: true });
+    }),
+  });
+  const runner = makeRunner({
+    ctx,
+    config: baseConfig(),
+    commands,
+    parentProvider: async () => ({ agent: dedicated, source: 'dedicated', sessionId: 'dedicated' }),
+  });
+
+  const running = runner.runCard({
+    repo: REPO,
+    card: card('c1'),
+    parent: { id: 'caller' },
+    signal: controller.signal,
+  });
+  const active = await waitForActive(runner, REPO);
+  assert.ok(active !== null);
+  assert.equal(active.parentSource, 'dedicated');
+
+  controller.abort();
+  await running;
+});

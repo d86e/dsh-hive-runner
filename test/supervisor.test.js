@@ -496,3 +496,31 @@ test('status exposes the live workers with sessionId and start time', async () =
   const status = h.status();
   assert.deepEqual(status.workers, workers);
 });
+test('status exposes the dedicated supervisor session and parent source', async () => {
+  const h = harness({
+    supervisorInfo: () => ({
+      source: 'dedicated',
+      sessionId: 'sup-1',
+      title: 'Hive supervisor',
+      error: null,
+    }),
+  });
+  await h.supervisor.tick();
+  const payload = h.supervisor.status();
+  assert.equal(payload.supervisorSessionId, 'sup-1');
+  assert.equal(payload.supervisorSessionSource, 'dedicated');
+  assert.equal(payload.supervisorSessionTitle, 'Hive supervisor');
+  assert.equal(payload.repos[0].parentSource, 'dedicated');
+});
+
+test('status reports fallback when the dedicated session could not be created', async () => {
+  const h = harness({
+    supervisorInfo: () => ({ source: 'fallback', sessionId: null, title: null, error: 'no factory' }),
+  });
+  await h.supervisor.tick();
+  const payload = h.supervisor.status();
+  assert.equal(payload.supervisorSessionId, null);
+  assert.equal(payload.supervisorSessionSource, 'fallback');
+  assert.equal(payload.supervisorSessionError, 'no factory');
+  assert.equal(payload.repos[0].parentSource, 'fallback');
+});

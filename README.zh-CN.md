@@ -33,6 +33,18 @@
 - 提交受 merge-on-commit 约束：仓库必须装好 merge-on-commit 的 pre-commit 钩子（`hive init` 会装），只有 HEAD 经过该钩子推进的卡才算 done。
 - 仓库处于 Hive freeze 模式时，非 fix 卡留在看板上，而不是记为失败。
 
+## Worker 会话归属
+
+worker **不会**跑在你当前的聊天会话里。插件启动时会创建并保持一个专用宿主会话
+**Hive supervisor**，每张卡的 worker 都以它为 parent。因此：
+
+- 你自己的会话保持干净——卡片 worker 不会出现在你的会话下面。
+- 派活不依赖你打开会话：零个用户会话时 supervisor 仍能派发 ready 卡，界面关闭也照跑。
+- 面板会显示专用会话（含 session id），并把仓库的 parent source 标成 `dedicated`；
+  也能打开每个在跑 worker 自己的会话。
+- 如果宿主创建不了专用会话（或它被 dispose），supervisor 会把它标成
+  `degraded`/`fallback` 并在状态里写明原因，最后才回退到 live agent。
+
 ## 环境要求
 
 - DSH 0.2.2-rc.5，`desktop` 或 `web` profile——插件按这个版本开发；Node 22.19 或更新。

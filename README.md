@@ -61,6 +61,21 @@ the plugin never spawns processes outside the harness.
 - While the repository is in Hive freeze mode, non-fix cards stay on the board instead of
   failing.
 
+## Worker sessions
+
+Workers do **not** run inside your current chat session. At startup the plugin creates
+and keeps alive a dedicated host session titled **Hive supervisor**, and every card
+worker is parented to that session. As a result:
+
+- Your own conversation stays clean — the card workers are not listed under it.
+- Card dispatch does not depend on you having a session open: the supervisor works with
+  zero user sessions and keeps running when the UI is closed.
+- The panel shows the dedicated session (with its session id) and marks a repository's
+  parent source as `dedicated`; it also links each live worker's own session.
+- If the host cannot create the dedicated session (or it is disposed), the supervisor
+  marks it `degraded`/`fallback` with the reason in status and only then falls back to a
+  live agent.
+
 ## Requirements
 
 - DSH 0.2.2-rc.5 with the `desktop` or `web` profile — the version the plugin is

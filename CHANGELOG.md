@@ -7,6 +7,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.6.7] - 2026-12-04
+
+### Fixed
+
+- Every card worker is now parented to a **dedicated host session** titled
+  `Hive supervisor`, created at plugin startup through the host-side agent/session
+  API. Workers no longer appear under the user's current chat session, and card
+  dispatch no longer depends on any user session being live: with zero user
+  sessions the tick still dispatches ready cards under the dedicated parent.
+- The dedicated session is created once and kept alive by a startup retry timer and
+  by the dispatch path; it survives the UI being closed. If the host cannot create
+  it (or it is disposed), status reports `supervisorSessionSource: "degraded" | "fallback"`
+  with the reason, and the runner falls back to a live agent only as a last resort.
+- `status` now exposes `supervisorSessionId`, `supervisorSessionSource`,
+  `supervisorSessionTitle` and `supervisorSessionError`; each repository reports
+  `parentSource`, and live workers / last-run records carry
+  `parentSource: "dedicated" | "fallback"` so panels can explain whose session a
+  worker belongs to.
+
 ## [0.6.6] - 2026-12-04
 
 ### Changed

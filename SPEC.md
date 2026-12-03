@@ -1,6 +1,6 @@
 # dsh-hive-runner — protocol specification
 
-Status: 0.6.6, verified against DSH 0.2.2-rc.5.
+Status: 0.6.7, verified against DSH 0.2.2-rc.5.
 
 This document is normative for the host contract of the plugin. It is written for
 maintainers: user documentation is [README.md](README.md) and
@@ -53,6 +53,10 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "repoRoleConcurrency": {},
   "defaultRoleConcurrency": 5,
   "capacityRetryMs": 2000,
+  "supervisorSessionId": "sup-session-id",
+  "supervisorSessionSource": "dedicated",
+  "supervisorSessionTitle": "Hive supervisor",
+  "supervisorSessionError": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "repos": [
@@ -70,6 +74,7 @@ wrong method -> `405` (`hive/method-not-allowed`).
       "consecutiveFailures": 0,
       "lastCards": 0,
       "lastResults": 0,
+      "parentSource": "dedicated",
       "backlog": { "queued": 3, "inFlight": 5, "completed": 12 },
       "roles": {
         "coder": { "limit": 5, "live": 5, "queued": 3 },
@@ -82,6 +87,7 @@ wrong method -> `405` (`hive/method-not-allowed`).
           "agent": "dsh",
           "sessionId": "session-id",
           "agentName": "agent-1",
+          "parentSource": "dedicated",
           "startedAt": "2026-12-04T00:00:03.000Z",
           "lastOutputAt": "2026-12-04T00:02:00.000Z",
           "heartbeat": "ok",
@@ -105,8 +111,13 @@ wrong method -> `405` (`hive/method-not-allowed`).
   immediately.
 - `roles[role].queued` — fetched cards waiting for a slot; they do not count as live.
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or last drain.
+- `supervisorSession*` — the dedicated host session that parents every worker:
+  its session id, `source` (`dedicated` | `degraded` | `fallback`), title and the
+  last reason it could not be created/kept alive.
+- `parentSource` — whether this repository's workers currently use the dedicated
+  supervisor session (`dedicated`) or a fallback live agent (`fallback`).
 - `workers` — the cards currently running in this repository, each with
-  `cardId`, `role`, `agent`, `sessionId`, `agentName`, `startedAt`, `lastOutputAt`,
+  `cardId`, `role`, `agent`, `sessionId`, `agentName`, `parentSource`, `startedAt`, `lastOutputAt`,
   `heartbeat` (`ok` | `warn`), `claimDeadline` and `timeoutAt`; the panel uses the
   Session id to open the worker chat.
 - `state` — `idle` | `running` | `backoff` | `paused`.
@@ -188,6 +199,15 @@ Tool-triggered rounds use the calling Session's sandbox policy; resident rounds 
 deployment policy with the repository pinned as the workspace root.
 
 ## 8. Round preconditions and worker protocol
+
+Every card worker is parented to a dedicated host Agent + Session titled `Hive
+supervisor`. The plugin creates it at startup through `ctx.agents.create()` and titles
+it with `ctx.sessionTitle.rename()`, keeps it alive with a retry timer, and never uses
+a user chat session as the parent when the dedicated one is available. Dispatch does
+not depend on any user session being live. If creation fails or the dedicated session
+is disposed, status reports `supervisorSessionSource: "degraded" | "fallback"` with
+`supervisorSessionError`, per-repository `parentSource` and the same source on live
+workers/run records; only then does the runner fall back to a live agent.
 
 Before every drain the supervisor requires a Hive-initialised repository whose
 `<repo>/.git/hooks/pre-commit` runs merge-on-commit (it mentions merge-on-commit or moc).
