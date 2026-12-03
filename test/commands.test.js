@@ -163,3 +163,54 @@ test('agentless supervisor calls pin the sandbox workspace root to the repositor
   assert.deepEqual(policyCalls[1], { session });
   assert.equal(specs[1].sandboxPolicy.workspaceRoot, '/dsh-host-cwd');
 });
+const consensusConfig = {
+  tasksBin: 'hive-tasks',
+  hiveBin: 'hive',
+  gitBin: 'git',
+  agent: 'dsh',
+  ttl: '5m',
+  cliTimeoutMs: 1000,
+  headTimeoutMs: 1000,
+  acceptanceTimeoutMs: 1000,
+};
+
+test('hive-consensus verbs are allowlisted and quoted', () => {
+  assert.equal(
+    buildCommand('guard', { paths: ['src/a.ts', 'resource:port:3000'], id: 'card-1', ttl: '5m' }),
+    "hive guard 'src/a.ts' 'resource:port:3000' --task 'card-1' --ttl '5m'",
+  );
+  assert.equal(buildCommand('release', { paths: ['src/a.ts'] }), "hive release 'src/a.ts'");
+  assert.equal(buildCommand('mode'), 'hive mode');
+  assert.equal(buildCommand('recall', { query: 'src/a.ts' }), "hive recall 'src/a.ts' --json");
+  assert.throws(() => buildCommand('guard', { paths: [] }), (error) => error.code === 'hive/invalid-argument');
+  assert.throws(() => buildCommand('release', { paths: [] }), (error) => error.code === 'hive/invalid-argument');
+  assert.throws(() => buildCommand('recall', { query: '' }), (error) => error.code === 'hive/invalid-argument');
+});
+
+test('guard returns raw exit codes and mode parses free/freeze', async () => {
+  const guardShell = fakeShell({ exitCode: 2, stderr: 'hive: src/a.ts — other holds it' });
+  const guardCommands = createCommands({ ctx: fakeCtx({ shell: guardShell.shell }), config: consensusConfig });
+  const denied = await guardCommands.guard('/repo', ['src/a.ts'], { taskId: 'card-1' });
+  assert.equal(denied.exitCode, 2);
+  assert.match(denied.stderr, /other holds it/);
+
+  const modeShell = fakeShell({ stdout: 'freeze (release window, since 1m)\n' });
+  const modeCommands = createCommands({ ctx: fakeCtx({ shell: modeShell.shell }), config: consensusConfig });
+  assert.deepEqual(await modeCommands.mode('/repo'), { mode: 'freeze', reason: 'release window, since 1m' });
+
+  const freeShell = fakeShell({ stdout: 'free\n' });
+  const freeCommands = createCommands({ ctx: fakeCtx({ shell: freeShell.shell }), config: consensusConfig });
+  assert.deepEqual(await freeCommands.mode('/repo'), { mode: 'free', reason: '' });
+});
+
+test('recall parses lessons and release passes quoted scope keys', async () => {
+  const recallShell = fakeShell({ stdout: JSON.stringify([{ id: 'l1', text: 'do X' }]) });
+  const recallCommands = createCommands({ ctx: fakeCtx({ shell: recallShell.shell }), config: consensusConfig });
+  assert.deepEqual(await recallCommands.recall('/repo', 'src/a.ts'), [{ id: 'l1', text: 'do X' }]);
+
+  const releaseShell = fakeShell({ stdout: 'released src/a.ts\n' });
+  const releaseCommands = createCommands({ ctx: fakeCtx({ shell: releaseShell.shell }), config: consensusConfig });
+  await releaseCommands.release('/repo', ['src/a.ts', 'resource:port:3000']);
+  assert.equal(releaseCommands.run !== undefined, true);
+  assert.match(releaseShell.specs[0].command, /hive release 'src\/a\.ts' 'resource:port:3000'/);
+});

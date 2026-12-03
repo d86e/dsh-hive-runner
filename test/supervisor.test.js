@@ -434,3 +434,47 @@ test('external edits to .hive/limits.json are hot-reloaded on the next drain', a
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+test('freeze mode skips non-fix cards without failing or auto-pausing', async () => {
+  const readyCards = [
+    { ...card('c1'), tags: [] },
+    { ...card('c2'), tags: ['fix'] },
+  ];
+  const h = harness({
+    ready: { [REPO]: readyCards },
+    readMode: async () => ({ mode: 'freeze', reason: 'release window' }),
+  });
+
+  await h.supervisor.tick();
+  assert.deepEqual(h.runCards.map((task) => task.id), ['c2']);
+  const status = h.status();
+  assert.equal(status.mode, 'freeze');
+  assert.equal(status.frozenSkipped, 1);
+  assert.match(status.lastSkipReason, /mode=freeze: skipped 1 non-fix card/);
+  assert.equal(status.lastError, null);
+  assert.equal(status.consecutiveFailures, 0);
+  assert.equal(status.paused, false);
+});
+
+test('a missing merge-on-commit hook is an environment error, not a failure or auto-pause', async () => {
+  const error = new Error('merge-on-commit pre-commit hook is not ready: missing; run hive init first');
+  error.code = 'hive/no-pre-commit-hook';
+  error.deferrable = true;
+  const h = harness({
+    ready: { [REPO]: [card('c1')] },
+    preflight: () => {
+      throw error;
+    },
+  });
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await h.supervisor.tick();
+    const status = h.status();
+    assert.equal(status.state, 'backoff');
+    assert.equal(status.paused, false);
+    assert.equal(status.consecutiveFailures, 0);
+    assert.match(status.lastError, /hive init/);
+    assert.match(status.environmentError, /hive init/);
+    h.advance(IDLE);
+  }
+  assert.equal(h.runCards.length, 0);
+});

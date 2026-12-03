@@ -69,6 +69,8 @@ export function apply(ctx, config = {}) {
       : undefined,
     listReady: runner.listReady,
     runCard: runner.runCard,
+    preflight: runner.preflight,
+    readMode: (repo) => commands.mode(repo),
     logger: console,
     debug: resolved.debug,
   });
@@ -117,6 +119,7 @@ export function apply(ctx, config = {}) {
       const repo = repoOf(args);
       const signal = exec?.signal;
       const session = exec?.agent?.session;
+      runner.preflight(repo);
       const cards = await runner.listReady(repo, { signal, session });
       const outcome = await drainQueue({
         queue: cards.map((card) => ({ role: card.role, card, claimed: false })),

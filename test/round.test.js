@@ -1,7 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import { createRoundRunner, renderPrompt, RoundError } from '../lib/round.js';
+
+/** Most tests stub the merge-on-commit pre-commit check; dedicated tests use the real one. */
+function makeRunner(options) {
+  return createRoundRunner({ checkHook: () => {}, ...options });
+}
+
+function tempRepoWithHook(hook = '#!/bin/sh\n# merge-on-commit (moc) pre-commit hook\nexit 0\n') {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-round-'));
+  fs.mkdirSync(path.join(repo, '.git', 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-commit'), hook);
+  return repo;
+}
 
 const BEFORE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const AFTER = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -51,6 +66,22 @@ function makeCommands(overrides = {}) {
       },
       async board() {
         return [];
+      },
+      async guard(repo, paths, options) {
+        calls.push(['guard', paths, options]);
+        return overrides.guardResult ?? { exitCode: 0, stdout: 'guarded', stderr: '' };
+      },
+      async release(repo, paths, options) {
+        calls.push(['release', paths, options]);
+        return overrides.releaseResult ?? { exitCode: 0, stdout: '', stderr: '' };
+      },
+      async recall(repo, query, options) {
+        calls.push(['recall', query, options]);
+        return overrides.lessons ?? [];
+      },
+      async mode() {
+        calls.push(['mode']);
+        return { mode: 'free', reason: '' };
       },
     },
   };
@@ -105,12 +136,12 @@ test('listReady returns every ready card by default and filters disabled roles',
   const all = [card('c1'), card('c2'), card('c3')];
   const { commands, calls } = makeCommands({ readyCards: all });
   const { ctx } = makeCtx();
-  const unlimited = createRoundRunner({ ctx, config: baseConfig(null), commands });
+  const unlimited = makeRunner({ ctx, config: baseConfig(null), commands });
   assert.equal((await unlimited.listReady(REPO)).length, 3);
   assert.deepEqual(calls.at(-1), ['ready', REPO, { signal: undefined, session: undefined }]);
 
   const { commands: queenCommands } = makeCommands({ readyCards: [card('c1'), card('q1', 'queen')] });
-  const capped = createRoundRunner({
+  const capped = makeRunner({
     ctx,
     config: baseConfig({ queen: 0 }),
     commands: queenCommands,
@@ -122,7 +153,7 @@ test('listReady returns every ready card by default and filters disabled roles',
 test('a completed subagent with a new commit records done', async () => {
   const { commands, calls } = makeCommands();
   const { ctx, starts, disposed } = makeCtx();
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   const result = await runner.runCard({
     repo: REPO,
@@ -146,7 +177,7 @@ test('a completed subagent with a new commit records done', async () => {
 test('no commit produced records fail instead of done', async () => {
   const { commands, calls } = makeCommands({ heads: [BEFORE] });
   const { ctx } = makeCtx();
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
 
@@ -162,7 +193,7 @@ test('a failed acceptance command records fail', async () => {
     shown: { ...card('c1'), acceptance: 'npm test' },
   });
   const { ctx } = makeCtx();
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
 
@@ -174,7 +205,7 @@ test('a failed acceptance command records fail', async () => {
 test('a non-completed subagent records fail', async () => {
   const { commands, calls } = makeCommands();
   const { ctx } = makeCtx({ startResult: { stopReason: 'error', diagnostic: 'model exploded' } });
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
 
@@ -186,7 +217,7 @@ test('a non-completed subagent records fail', async () => {
 test('a rejected claim skips the card without starting a subagent', async () => {
   const { commands, calls } = makeCommands({ claimExit: 2, claimStderr: 'task is claimed' });
   const { ctx, starts } = makeCtx();
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
 
@@ -200,7 +231,7 @@ test('a claimed retry reuses the surviving claim and does not claim again', asyn
     shownById: { c1: { ...card('c1'), state: 'claimed', owner: 'dsh', claimedUntil: '2999-01-01T00:00:00Z' } },
   });
   const { ctx, starts } = makeCtx();
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   const result = await runner.runCard({ repo: REPO, card: card('c1'), claimed: true, parent: { id: 'parent-1' } });
 
@@ -221,7 +252,7 @@ test('an expired claim is reclaimed instead of reused', async () => {
     },
   });
   const { ctx, starts } = makeCtx();
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   const result = await runner.runCard({ repo: REPO, card: card('c1'), claimed: true, parent: { id: 'parent-1' } });
 
@@ -235,7 +266,7 @@ test('a claimed retry whose claim is held by another agent is skipped', async ()
     shownById: { c1: { ...card('c1'), state: 'claimed', owner: 'someone-else' } },
   });
   const { ctx, starts } = makeCtx();
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   const result = await runner.runCard({ repo: REPO, card: card('c1'), claimed: true, parent: { id: 'parent-1' } });
 
@@ -249,7 +280,7 @@ test('DSH subagent capacity rejection becomes a retryable capacity error', async
   capacity.code = 'ACTIVATION_LIMIT_REACHED';
   const { commands, calls } = makeCommands();
   const { ctx } = makeCtx({ startThrows: capacity });
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   await assert.rejects(
     runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } }),
@@ -270,7 +301,7 @@ test('DSH subagent capacity rejection becomes a retryable capacity error', async
 test('without a live parent agent the card defers instead of failing', async () => {
   const { commands } = makeCommands();
   const { ctx, starts } = makeCtx({ agents: [] });
-  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
 
   await assert.rejects(
     runner.runCard({ repo: REPO, card: card('c1') }),
@@ -285,7 +316,7 @@ test('without a live parent agent the card defers instead of failing', async () 
 
 test('a pinned parentSession must be live', async () => {
   const { commands } = makeCommands();
-  const pinned = createRoundRunner({
+  const pinned = makeRunner({
     ctx: makeCtx({ agents: [{ id: 'session-live' }] }).ctx,
     config: { ...baseConfig(), parentSession: 'session-missing' },
     commands,
@@ -296,7 +327,7 @@ test('a pinned parentSession must be live', async () => {
   );
 
   const { ctx, starts } = makeCtx({ agents: [{ id: 'session-live' }] });
-  const runner = createRoundRunner({ ctx, config: { ...baseConfig(), parentSession: 'session-live' }, commands });
+  const runner = makeRunner({ ctx, config: { ...baseConfig(), parentSession: 'session-live' }, commands });
   await runner.runCard({ repo: REPO, card: card('c1') });
   assert.equal(starts[0].parent.id, 'session-live');
 });
@@ -318,4 +349,85 @@ test('renderPrompt carries scope, acceptance and the no-done rule', () => {
   assert.match(prompt, /Make tests pass/);
   assert.match(prompt, /previous attempt broke/);
   assert.match(prompt, /Do not run hive-tasks done; the runner records it\./);
+});
+test('prompt carries the mandatory merge-on-commit and hive-consensus rules', () => {
+  const prompt = renderPrompt(card('card-9'));
+  for (const needle of [
+    'hive guard',
+    'resource:',
+    'hive release',
+    'hive recall',
+    'hive lesson add',
+    'hive learn',
+    '--no-verify',
+    '--amend',
+    'update-ref',
+    'git reset',
+    'git checkout',
+    'merge-on-commit',
+    'conflict markers',
+  ]) {
+    assert.ok(prompt.includes(needle), 'prompt missing ' + needle);
+  }
+});
+
+test('a guard denial fails the card with holder info and never starts a worker', async () => {
+  const withScope = { ...card('c1'), scope: ['src/a.ts'] };
+  const { commands, calls } = makeCommands({
+    shown: withScope,
+    guardResult: { exitCode: 2, stdout: '', stderr: 'hive: src/a.ts — other-agent holds it, 4m left (task-x)' },
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
+
+  assert.equal(result.state, 'failed');
+  assert.match(result.reason, /guard denied/);
+  assert.match(result.reason, /other-agent holds it/);
+  assert.equal(starts.length, 0, 'denied guard must not start a subagent');
+  assert.ok(calls.some(([name, id, options]) => name === 'fail' && id === 'c1' && /other-agent holds it/.test(options.reason)));
+  assert.equal(calls.some(([name]) => name === 'done'), false);
+});
+
+test('guard success runs the worker and releases the leases afterwards', async () => {
+  const withScope = { ...card('c1'), scope: ['src/a.ts', 'resource:port:3000'] };
+  const { commands, calls } = makeCommands({ shown: withScope });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
+
+  assert.equal(result.state, 'done');
+  assert.equal(starts.length, 1);
+  assert.deepEqual(calls.find(([name]) => name === 'guard')[1], ['src/a.ts', 'resource:port:3000']);
+  assert.deepEqual(calls.find(([name]) => name === 'release')[1], ['src/a.ts', 'resource:port:3000']);
+});
+
+test('recalled lessons are injected into the worker prompt', async () => {
+  const withScope = { ...card('c1'), scope: ['src/a.ts'] };
+  const { commands } = makeCommands({
+    shown: withScope,
+    lessons: [{ id: 'l1', status: 'confirmed', text: 'Always run the focused test first.' }],
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  await runner.runCard({ repo: REPO, card: withScope, parent: { id: 'parent-1' } });
+  assert.match(starts[0].prompt[0].text, /Recalled experience/);
+  assert.match(starts[0].prompt[0].text, /Always run the focused test first\./);
+});
+
+test('a normal commit with the merge-on-commit hook present passes verification', async () => {
+  const repo = tempRepoWithHook();
+  try {
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx();
+    const runner = createRoundRunner({ ctx, config: baseConfig(), commands }); // real checkHook
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.equal(result.sha, AFTER);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });
