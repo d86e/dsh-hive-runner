@@ -31,6 +31,8 @@ test('a finished card record keeps the documented shape', () => {
       status: 'done',
       exitCode: 0,
       commit: 'abcdef1234567890',
+      sessionId: 'child-1',
+      agentName: 'lead/agent-1',
       output: 'worker output\n',
     });
     assert.equal(wrote, true);
@@ -42,6 +44,8 @@ test('a finished card record keeps the documented shape', () => {
       status: 'done',
       exitCode: 0,
       commit: 'abcdef1234567890',
+      sessionId: 'child-1',
+      agentName: 'lead/agent-1',
       output: 'worker output\n',
     });
     assert.equal(path.dirname(runRecordPath(repo, 'card-1').file), path.join(repo, '.hive', 'runs'));
@@ -66,6 +70,9 @@ test('a running record has no endedAt, exitCode or commit', () => {
     assert.equal(stored.endedAt, null);
     assert.equal(Object.hasOwn(stored, 'exitCode'), false);
     assert.equal(Object.hasOwn(stored, 'commit'), false);
+    // No activation started yet, so there is no worker Session to open.
+    assert.equal(Object.hasOwn(stored, 'sessionId'), false);
+    assert.equal(Object.hasOwn(stored, 'agentName'), false);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -128,6 +135,27 @@ test('only the most recent run is kept', () => {
     assert.equal(stored.status, 'failed');
     assert.equal(stored.output, 'second');
     assert.deepEqual(fs.readdirSync(path.join(repo, '.hive', 'runs')), ['card-3.json']);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a blank or absent worker Session omits both identity keys', () => {
+  const repo = tempRepo();
+  try {
+    writeRunRecord(repo, {
+      cardId: 'card-5',
+      agent: 'dsh',
+      startedAt: '2026-12-04T00:00:00.000Z',
+      endedAt: '2026-12-04T00:01:00.000Z',
+      status: 'failed',
+      sessionId: '',
+      agentName: '',
+      output: 'guard denied',
+    });
+    const stored = record(repo, 'card-5');
+    assert.equal(Object.hasOwn(stored, 'sessionId'), false);
+    assert.equal(Object.hasOwn(stored, 'agentName'), false);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

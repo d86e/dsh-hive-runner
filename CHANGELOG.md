@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.6.4] - 2026-12-04
+
+### Added
+
+- A card's last-run record now carries the worker activation's `sessionId` (the
+  child Session id) and `agentName` (its model-facing name), so Hive UIs can
+  open that worker's chat like one click in the header's subagent list.
+- Both keys are omitted when the attempt never started a worker (a guard denial,
+  a missing merge-on-commit hook, or an activation that threw); success and
+  failure records keep them. Records without an activation stay byte-identical
+  to the previous shape.
+
 ## [0.6.3] - 2026-12-04
 
 ### Added

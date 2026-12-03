@@ -104,6 +104,7 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
       envs.push(process.env.HIVE_AGENT);
       if (startThrows !== undefined) throw startThrows;
       return {
+        childId: 'child-1',
         name: 'agent-1',
         result: Promise.resolve(typeof startResult === 'function' ? startResult(request) : startResult),
         async dispose() {
@@ -575,6 +576,8 @@ test('a done card writes the last-run record with the worker output and commit',
     assert.equal(stored.status, 'done');
     assert.equal(stored.exitCode, 0);
     assert.equal(stored.commit, AFTER);
+    assert.equal(stored.sessionId, 'child-1', 'the done record keeps the worker Session id');
+    assert.equal(stored.agentName, 'agent-1', 'the done record keeps the worker name');
     assert.match(stored.output, /final answer/);
     assert.match(stored.output, /provider note/);
     assert.equal(Number.isNaN(Date.parse(stored.startedAt)), false);
@@ -595,6 +598,8 @@ test('a failed card writes a failed last-run record with the failure output', as
     const stored = readRun(repo, 'c1');
     assert.equal(stored.status, 'failed');
     assert.equal(stored.exitCode, 1);
+    assert.equal(stored.sessionId, 'child-1', 'a failed run started by a worker keeps its Session id');
+    assert.equal(stored.agentName, 'agent-1');
     assert.match(stored.output, /no commit produced/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
@@ -610,6 +615,9 @@ test('a card that throws while running still writes a failed last-run record', a
     await assert.rejects(runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } }));
     const stored = readRun(repo, 'c1');
     assert.equal(stored.status, 'failed');
+    // The activation never existed, so there is no child Session to open.
+    assert.equal(Object.hasOwn(stored, 'sessionId'), false);
+    assert.equal(Object.hasOwn(stored, 'agentName'), false);
     assert.match(stored.output, /activation exploded/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
@@ -630,6 +638,8 @@ test('a guard denial writes a failed last-run record with the holder output', as
     const stored = readRun(repo, 'c1');
     assert.equal(stored.status, 'failed');
     assert.equal(stored.exitCode, 2);
+    assert.equal(Object.hasOwn(stored, 'sessionId'), false, 'a guard denial never activated a worker');
+    assert.equal(Object.hasOwn(stored, 'agentName'), false);
     assert.match(stored.output, /other-agent holds it/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
@@ -652,7 +662,9 @@ test('the attempt starts as running and only the latest record survives', async 
     await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
     assert.equal(writes[0].value.status, 'running');
     assert.equal(writes[0].target, repo);
+    assert.equal(Object.hasOwn(writes[0].value, 'sessionId'), false, 'the opening running write precedes activation');
     assert.equal(writes.at(-1).value.status, 'done');
+    assert.equal(writes.at(-1).value.sessionId, 'child-1', 'the terminal write carries the worker Session id');
 
     // A real second attempt overwrites the same file instead of appending.
     const realRunner = makeRunner({ ctx, config: baseConfig(), commands });
