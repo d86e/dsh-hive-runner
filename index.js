@@ -138,6 +138,9 @@ export function apply(ctx, config = {}) {
       const repo = repoOf(args);
       const signal = exec?.signal;
       const session = exec?.agent?.session;
+      if (supervisor.queenSession.sessionId === null) {
+        throw new Error('waiting: no-queen-session — open the Hive panel and initialise the repository first');
+      }
       runner.preflight(repo);
       const cards = await runner.listReady(repo, { signal, session });
       const outcome = await drainQueue({
