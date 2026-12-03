@@ -1,33 +1,35 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createRoundRunner, renderPrompt } from '../lib/round.js';
+import { createRoundRunner, renderPrompt, RoundError } from '../lib/round.js';
 
 const BEFORE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const AFTER = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const REPO = '/repo';
 
+function card(id, role = 'coder') {
+  return { id, role, title: 'Title ' + id, scope: [], acceptance: '', goal: 'Do ' + id };
+}
+
 function makeCommands(overrides = {}) {
   const calls = [];
   let headIndex = 0;
+  const heads = overrides.heads ?? [BEFORE, AFTER];
   return {
     calls,
     commands: {
       async ready(repo, options) {
         calls.push(['ready', repo, options]);
-        return overrides.cards ?? [];
+        return overrides.readyCards ?? [];
       },
       async claim(repo, id, options) {
         calls.push(['claim', id, options]);
-        return {
-          exitCode: overrides.claimExit ?? 0,
-          stdout: '',
-          stderr: overrides.claimStderr ?? '',
-        };
+        return { exitCode: overrides.claimExit ?? 0, stdout: '', stderr: overrides.claimStderr ?? '' };
       },
       async show(repo, id) {
         calls.push(['show', id]);
-        return overrides.shown ?? { id, title: 'Title ' + id, role: 'coder', scope: ['src/a.ts'], acceptance: '', goal: 'Do the thing' };
+        if (overrides.shownById !== undefined) return overrides.shownById[id] ?? null;
+        return overrides.shown ?? { ...card(id, overrides.role ?? 'coder'), title: 'Shown ' + id };
       },
       async done(repo, id, options) {
         calls.push(['done', id, options]);
@@ -37,18 +39,17 @@ function makeCommands(overrides = {}) {
         calls.push(['fail', id, options]);
         return { exitCode: 0 };
       },
-      async head(repo) {
-        calls.push(['head', repo]);
-        const value = headIndex === 0 ? BEFORE : AFTER;
+      async head() {
+        calls.push(['head']);
+        const value = heads[Math.min(headIndex, heads.length - 1)];
         headIndex += 1;
         return value;
       },
-      async acceptance(repo, command, options) {
-        calls.push(['acceptance', command, options]);
+      async acceptance(repo, command) {
+        calls.push(['acceptance', command]);
         return overrides.acceptanceResult ?? { exitCode: 0, stdout: '', stderr: '' };
       },
       async board() {
-        calls.push(['board']);
         return [];
       },
     },
@@ -88,115 +89,183 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
   return { ctx, starts, disposed: () => disposed };
 }
 
-const config = {
-  provider: 'spawn',
-  parentSession: null,
-  concurrency: 3,
-  agent: 'dsh',
-  ttl: '5m',
-};
+function baseConfig(roleConcurrency = null) {
+  return { provider: 'spawn', parentSession: null, roleConcurrency, agent: 'dsh', ttl: '5m' };
+}
+
+test('listReady returns every ready card by default and filters disabled roles', async () => {
+  const all = [card('c1'), card('c2'), card('c3')];
+  const { commands, calls } = makeCommands({ readyCards: all });
+  const { ctx } = makeCtx();
+  const unlimited = createRoundRunner({ ctx, config: baseConfig(null), commands });
+  assert.equal((await unlimited.listReady(REPO)).length, 3);
+  assert.deepEqual(calls.at(-1), ['ready', REPO, { signal: undefined, session: undefined }]);
+
+  const { commands: queenCommands } = makeCommands({ readyCards: [card('c1'), card('q1', 'queen')] });
+  const capped = createRoundRunner({
+    ctx,
+    config: baseConfig({ queen: 0 }),
+    commands: queenCommands,
+  });
+  const ready = await capped.listReady(REPO);
+  assert.deepEqual(ready.map((entry) => entry.id), ['c1']);
+});
 
 test('a completed subagent with a new commit records done', async () => {
   const { commands, calls } = makeCommands();
   const { ctx, starts, disposed } = makeCtx();
-  const runner = createRoundRunner({ ctx, config, commands });
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
 
-  const results = await runner.runRound({
+  const result = await runner.runCard({
     repo: REPO,
-    cards: [{ id: 'card-1' }],
+    card: card('c1'),
     parent: { id: 'parent-1' },
     signal: new AbortController().signal,
   });
 
-  assert.deepEqual(results, [{ id: 'card-1', state: 'done', sha: AFTER }]);
+  assert.deepEqual(result, { id: 'c1', state: 'done', sha: AFTER });
   assert.equal(starts.length, 1);
   assert.equal(starts[0].provider, 'spawn');
   assert.equal(starts[0].cwd, REPO);
   assert.equal(starts[0].parent.id, 'parent-1');
   assert.equal(starts[0].delivery, 'caller');
-  assert.match(starts[0].prompt[0].text, /Do the thing/);
-  assert.match(starts[0].prompt[0].text, /Commit before you exit/);
+  assert.match(starts[0].prompt[0].text, /Do c1/);
   assert.equal(disposed(), 1);
-  assert.ok(calls.some(([name, id, options]) => name === 'done' && id === 'card-1' && options.sha === AFTER && options.verdict === 'pass'));
+  assert.ok(calls.some(([name, id]) => name === 'claim' && id === 'c1'));
+  assert.ok(calls.some(([name, id, options]) => name === 'done' && id === 'c1' && options.sha === AFTER && options.verdict === 'pass'));
 });
 
 test('no commit produced records fail instead of done', async () => {
-  const { commands, calls } = makeCommands();
-  // Only one head value: before and after are identical.
-  commands.head = async () => BEFORE;
+  const { commands, calls } = makeCommands({ heads: [BEFORE] });
   const { ctx } = makeCtx();
-  const runner = createRoundRunner({ ctx, config, commands });
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
 
-  const results = await runner.runRound({
-    repo: REPO,
-    cards: [{ id: 'card-2' }],
-    parent: { id: 'parent-1' },
-  });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
 
-  assert.equal(results[0].state, 'failed');
-  assert.equal(results[0].reason, 'no commit produced');
-  assert.ok(calls.some(([name, id, options]) => name === 'fail' && id === 'card-2' && options.reason === 'no commit produced'));
+  assert.equal(result.state, 'failed');
+  assert.equal(result.reason, 'no commit produced');
+  assert.ok(calls.some(([name, id, options]) => name === 'fail' && id === 'c1' && options.reason === 'no commit produced'));
   assert.equal(calls.some(([name]) => name === 'done'), false);
 });
 
 test('a failed acceptance command records fail', async () => {
   const { commands, calls } = makeCommands({
     acceptanceResult: { exitCode: 1, stdout: '', stderr: 'tests failed' },
-    shown: { id: 'card-3', title: 'Needs tests', role: 'coder', scope: ['src/a.ts'], acceptance: 'npm test', goal: 'Do the thing' },
+    shown: { ...card('c1'), acceptance: 'npm test' },
   });
   const { ctx } = makeCtx();
-  const runner = createRoundRunner({ ctx, config, commands });
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
 
-  const results = await runner.runRound({
-    repo: REPO,
-    cards: [{ id: 'card-3' }],
-    parent: { id: 'parent-1' },
-  });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
 
-  assert.equal(results[0].state, 'failed');
-  assert.match(results[0].reason, /acceptance failed: tests failed/);
-  assert.ok(calls.some(([name, id, options]) => name === 'fail' && id === 'card-3' && /tests failed/.test(options.reason)));
+  assert.equal(result.state, 'failed');
+  assert.match(result.reason, /acceptance failed: tests failed/);
+  assert.ok(calls.some(([name, id, options]) => name === 'fail' && id === 'c1' && /tests failed/.test(options.reason)));
 });
 
 test('a non-completed subagent records fail', async () => {
   const { commands, calls } = makeCommands();
   const { ctx } = makeCtx({ startResult: { stopReason: 'error', diagnostic: 'model exploded' } });
-  const runner = createRoundRunner({ ctx, config, commands });
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
 
-  const results = await runner.runRound({
-    repo: REPO,
-    cards: [{ id: 'card-4' }],
-    parent: { id: 'parent-1' },
-  });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
 
-  assert.equal(results[0].state, 'failed');
-  assert.match(results[0].reason, /subagent stopped: error: model exploded/);
-  assert.ok(calls.some(([name, id]) => name === 'fail' && id === 'card-4'));
+  assert.equal(result.state, 'failed');
+  assert.match(result.reason, /subagent stopped: error: model exploded/);
+  assert.ok(calls.some(([name, id]) => name === 'fail' && id === 'c1'));
 });
 
 test('a rejected claim skips the card without starting a subagent', async () => {
   const { commands, calls } = makeCommands({ claimExit: 2, claimStderr: 'task is claimed' });
   const { ctx, starts } = makeCtx();
-  const runner = createRoundRunner({ ctx, config, commands });
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
 
-  const results = await runner.runRound({
-    repo: REPO,
-    cards: [{ id: 'card-5' }],
-    parent: { id: 'parent-1' },
-  });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
 
-  assert.deepEqual(results, [{ id: 'card-5', state: 'skipped', reason: 'task is claimed' }]);
+  assert.deepEqual(result, { id: 'c1', state: 'skipped', reason: 'task is claimed' });
   assert.equal(starts.length, 0);
   assert.equal(calls.some(([name]) => name === 'done' || name === 'fail'), false);
 });
 
-test('without a live parent agent the round defers instead of failing', async () => {
-  const { commands } = makeCommands();
-  const { ctx, starts } = makeCtx({ agents: [] });
-  const runner = createRoundRunner({ ctx, config, commands });
+test('a claimed retry reuses the surviving claim and does not claim again', async () => {
+  const { commands, calls } = makeCommands({
+    shownById: { c1: { ...card('c1'), state: 'claimed', owner: 'dsh', claimedUntil: '2999-01-01T00:00:00Z' } },
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), claimed: true, parent: { id: 'parent-1' } });
+
+  assert.equal(result.state, 'done');
+  assert.equal(starts.length, 1);
+  assert.equal(calls.some(([name]) => name === 'claim'), false);
+});
+
+test('an expired claim is reclaimed instead of reused', async () => {
+  const { commands, calls } = makeCommands({
+    shownById: {
+      c1: {
+        ...card('c1'),
+        state: 'claimed',
+        owner: 'dsh',
+        claimedUntil: '2020-01-01T00:00:00.000Z',
+      },
+    },
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), claimed: true, parent: { id: 'parent-1' } });
+
+  assert.equal(result.state, 'done');
+  assert.equal(starts.length, 1);
+  assert.ok(calls.some(([name]) => name === 'claim'), 'expired claim must be re-claimed');
+});
+
+test('a claimed retry whose claim is held by another agent is skipped', async () => {
+  const { commands } = makeCommands({
+    shownById: { c1: { ...card('c1'), state: 'claimed', owner: 'someone-else' } },
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), claimed: true, parent: { id: 'parent-1' } });
+
+  assert.equal(result.state, 'skipped');
+  assert.match(result.reason, /claim held by someone-else/);
+  assert.equal(starts.length, 0);
+});
+
+test('DSH subagent capacity rejection becomes a retryable capacity error', async () => {
+  const capacity = new Error('subagent limit reached (active child limit: 2)');
+  capacity.code = 'ACTIVATION_LIMIT_REACHED';
+  const { commands, calls } = makeCommands();
+  const { ctx } = makeCtx({ startThrows: capacity });
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
 
   await assert.rejects(
-    runner.runRound({ repo: REPO, cards: [{ id: 'card-6' }] }),
+    runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } }),
+    (error) => {
+      assert.ok(error instanceof RoundError);
+      assert.equal(error.code, 'hive/capacity');
+      assert.equal(error.capacity, true);
+      assert.deepEqual(error.item?.card?.id, 'c1');
+      assert.equal(error.item?.claimed, true);
+      return true;
+    },
+  );
+  // The card was claimed before the capacity rejection; the queue item keeps it.
+  assert.ok(calls.some(([name, id]) => name === 'claim' && id === 'c1'));
+  assert.equal(calls.some(([name]) => name === 'fail'), false);
+});
+
+test('without a live parent agent the card defers instead of failing', async () => {
+  const { commands } = makeCommands();
+  const { ctx, starts } = makeCtx({ agents: [] });
+  const runner = createRoundRunner({ ctx, config: baseConfig(), commands });
+
+  await assert.rejects(
+    runner.runCard({ repo: REPO, card: card('c1') }),
     (error) => {
       assert.equal(error.code, 'hive/no-parent-agent');
       assert.equal(error.deferrable, true);
@@ -210,17 +279,17 @@ test('a pinned parentSession must be live', async () => {
   const { commands } = makeCommands();
   const pinned = createRoundRunner({
     ctx: makeCtx({ agents: [{ id: 'session-live' }] }).ctx,
-    config: { ...config, parentSession: 'session-missing' },
+    config: { ...baseConfig(), parentSession: 'session-missing' },
     commands,
   });
   await assert.rejects(
-    pinned.runRound({ repo: REPO, cards: [{ id: 'card-7' }] }),
+    pinned.runCard({ repo: REPO, card: card('c1') }),
     (error) => error.code === 'hive/no-parent-agent',
   );
 
   const { ctx, starts } = makeCtx({ agents: [{ id: 'session-live' }] });
-  const runner = createRoundRunner({ ctx, config: { ...config, parentSession: 'session-live' }, commands });
-  await runner.runRound({ repo: REPO, cards: [{ id: 'card-8' }] });
+  const runner = createRoundRunner({ ctx, config: { ...baseConfig(), parentSession: 'session-live' }, commands });
+  await runner.runCard({ repo: REPO, card: card('c1') });
   assert.equal(starts[0].parent.id, 'session-live');
 });
 

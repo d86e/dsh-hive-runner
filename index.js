@@ -19,9 +19,10 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 
 import { createCommands } from './lib/commands.js';
-import { normalizeRepoKey, resolveConfig } from './lib/config.js';
+import { normalizeRepoKey, resolveConfig, roleCap } from './lib/config.js';
 import { discoverRepos } from './lib/discover.js';
 import { createHiveRunnerRoute } from './lib/http.js';
+import { drainQueue } from './lib/queue.js';
 import { createRoundRunner } from './lib/round.js';
 import { HiveSupervisor } from './lib/supervisor.js';
 
@@ -45,14 +46,15 @@ export function apply(ctx, config = {}) {
     idleBackoffMs: resolved.idleBackoffMs,
     maxConcurrentRepos: resolved.maxConcurrentRepos,
     maxConsecutiveFailures: resolved.maxConsecutiveFailures,
-    concurrency: resolved.concurrency,
+    roleConcurrency: resolved.roleConcurrency,
+    capacityRetryMs: resolved.capacityRetryMs,
     autoDiscover: resolved.autoDiscover,
     discoverIntervalMs: resolved.discoverIntervalMs,
     discover: resolved.autoDiscover
       ? () => discoverRepos({ roots: resolved.discoverRoots, depth: resolved.discoverDepth })
       : undefined,
     listReady: runner.listReady,
-    runRound: runner.runRound,
+    runCard: runner.runCard,
     logger: console,
     debug: resolved.debug,
   });
@@ -87,12 +89,12 @@ export function apply(ctx, config = {}) {
   ctx.tools.register(defineTool({
     name: 'hive_run_round',
     description:
-      'Run one Hive round now: take ready cards in one repository, run each as a DSH subagent, '
-      + 'verify the commit and the card acceptance, then record done or fail. '
-      + 'Returns per-card results as JSON. The resident supervisor runs these rounds on its own schedule.',
+      'Run one Hive round now in one repository: fetch every ready card and run one DSH subagent per card '
+      + '(optionally limited by config.roleConcurrency), verify the commit and the card acceptance, then record '
+      + 'done or fail. DSH subagent capacity rejections stay queued and are retried, not dropped. '
+      + 'Returns per-card results and backlog as JSON. The resident supervisor runs these rounds on its own schedule.',
     parameters: {
       repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
-      concurrency: { type: 'number', description: 'How many ready cards to take in this round. Default 3.' },
       ttl: { type: 'string', description: 'Claim TTL, for example 5m.' },
       agent: { type: 'string', description: 'Identity used for claims. Default: config.agent.' },
     },
@@ -101,21 +103,30 @@ export function apply(ctx, config = {}) {
       const repo = repoOf(args);
       const signal = exec?.signal;
       const session = exec?.agent?.session;
-      const cards = await runner.listReady(repo, {
-        limit: args.concurrency ?? resolved.concurrency,
+      const cards = await runner.listReady(repo, { signal, session });
+      const outcome = await drainQueue({
+        queue: cards.map((card) => ({ role: card.role, card, claimed: false })),
+        runCard: (item) => runner.runCard({
+          repo,
+          card: item.card,
+          claimed: item.claimed === true,
+          signal,
+          session,
+          parent: exec?.agent,
+          agent: args.agent,
+          ttl: args.ttl,
+        }),
+        roleCap: (role) => roleCap(resolved.roleConcurrency, role),
+        capacityRetryMs: resolved.capacityRetryMs,
         signal,
-        session,
       });
-      const results = await runner.runRound({
+      if (outcome.error !== undefined) throw outcome.error;
+      return JSON.stringify({
         repo,
-        cards,
-        signal,
-        session,
-        parent: exec?.agent,
-        agent: args.agent,
-        ttl: args.ttl,
-      });
-      return JSON.stringify({ repo, results }, null, 2);
+        results: outcome.results,
+        backlog: outcome.backlog,
+        queued: outcome.queue.length,
+      }, null, 2);
     },
   }));
 
@@ -124,13 +135,15 @@ export function apply(ctx, config = {}) {
     description: 'List the Hive task cards that are ready right now in one repository, best first.',
     parameters: {
       repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
+      role: { type: 'string', description: 'Filter by Hive role, for example coder or tester.' },
       limit: { type: 'number', description: 'Maximum number of cards.' },
     },
     output: { schema: { type: 'string' } },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
       const cards = await commands.ready(repo, {
-        limit: args.limit ?? resolved.concurrency,
+        limit: args.limit,
+        role: args.role,
         signal: exec?.signal,
         session: exec?.agent?.session,
       });

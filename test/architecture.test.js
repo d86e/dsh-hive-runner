@@ -35,15 +35,18 @@ test('the supervisor and the observability route are wired in the plugin entry',
   assert.match(source, /ctx\.inject\(\['connection'\]/);
   assert.match(source, /hive_run_round/);
   assert.match(source, /hive_supervisor_status/);
+  assert.match(source, /drainQueue\(\{/);
+  assert.match(source, /listReady: runner.listReady/);
+  assert.match(source, /runCard: runner.runCard/);
   const http = read('lib/http.js');
   assert.match(http, /\/api\/hive-runner/);
   assert.match(http, /methods: \['GET', 'POST'\]/);
   assert.match(http, /requestBody: 'buffered'/);
 });
 
-test('cordis.patch.yml documents the defaults for repos, interval and paused', () => {
+test('cordis.patch.yml documents the defaults for repos, interval, paused and role caps', () => {
   const patch = read('cordis.patch.yml');
-  for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:']) {
+  for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:', 'roleConcurrency:', 'capacityRetryMs:']) {
     assert.ok(patch.includes(key), 'missing ' + key);
   }
   assert.match(patch, /repos: \[\]/);
@@ -52,6 +55,10 @@ test('cordis.patch.yml documents the defaults for repos, interval and paused', (
   assert.match(patch, /maxConcurrentRepos: 2/);
   assert.match(patch, /maxConsecutiveFailures: 3/);
   assert.match(patch, /paused: \[\]/);
+  // Default concurrency is unlimited; no hard-coded per-role numbers.
+  assert.match(patch, /roleConcurrency: null/);
+  assert.match(patch, /capacityRetryMs: 2000/);
+  assert.doesNotMatch(patch, /coder: 30/);
   assert.match(patch, /#/);
   assert.match(patch, /- id: hive-runner/);
   assert.match(patch, /name: dsh-hive-runner/);

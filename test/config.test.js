@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-import { normalizeRepoKey, resolveConfig } from '../lib/config.js';
+import { normalizeRepoKey, resolveConfig, roleCap } from '../lib/config.js';
 
 const REPO = path.resolve('/repos/alpha');
 
@@ -15,12 +15,31 @@ test('defaults match the documented supervisor timing', () => {
   assert.equal(config.maxConsecutiveFailures, 3);
   assert.equal(config.autoDiscover, false);
   assert.deepEqual(config.paused, []);
-  assert.equal(config.concurrency, 3);
+  assert.equal(config.roleConcurrency, null);
+  assert.equal(config.capacityRetryMs, 2_000);
   assert.equal(config.agent, 'dsh');
   assert.equal(config.ttl, '5m');
   assert.equal(config.provider, 'spawn');
   assert.equal(config.tasksBin, process.env.HIVE_TASKS_BIN || 'hive-tasks');
   assert.equal(config.gitBin, 'git');
+});
+
+test('roleConcurrency is optional: null = unlimited, object = per-role caps', () => {
+  assert.equal(resolveConfig({}).roleConcurrency, null);
+  assert.equal(resolveConfig({ roleConcurrency: null }).roleConcurrency, null);
+
+  const caps = resolveConfig({ roleConcurrency: { coder: 5, queen: 0 } });
+  assert.deepEqual(caps.roleConcurrency, { coder: 5, queen: 0 });
+  // Unlisted roles stay unlimited; explicit 0 disables a role.
+  assert.equal(roleCap(caps.roleConcurrency, 'coder'), 5);
+  assert.equal(roleCap(caps.roleConcurrency, 'tester'), Infinity);
+  assert.equal(roleCap(caps.roleConcurrency, 'queen'), 0);
+  assert.equal(roleCap(null, 'coder'), Infinity);
+
+  assert.throws(() => resolveConfig({ roleConcurrency: { coder: -1 } }), /0\.\.1000/);
+  assert.throws(() => resolveConfig({ roleConcurrency: { coder: 1.5 } }), /integer/);
+  assert.throws(() => resolveConfig({ roleConcurrency: { 'bad role': 1 } }), /must match/);
+  assert.throws(() => resolveConfig({ roleConcurrency: [1, 2] }), /object|array/);
 });
 
 test('repositories and paused entries must be absolute and are de-duplicated', () => {

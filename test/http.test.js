@@ -15,7 +15,7 @@ function makeSupervisor() {
     now: () => Date.parse('2026-12-04T00:00:00.000Z'),
     logger: false,
     listReady: async () => [],
-    runRound: async () => [],
+    runCard: async ({ card }) => ({ id: card?.id, state: 'done' }),
   });
 }
 
@@ -32,12 +32,15 @@ test('GET ?op=status returns the supervisor and per-repository state', async () 
   assert.equal(body.op, 'status');
   assert.equal(body.intervalMs, 30_000);
   assert.equal(body.idleBackoffMs, 120_000);
+  assert.equal(body.roleConcurrency, null);
+  assert.equal(body.capacityRetryMs, 2_000);
   assert.equal(body.repos.length, 1);
   const repo = body.repos[0];
   assert.equal(repo.repo, REPO);
   assert.equal(repo.state, 'idle');
   assert.equal(repo.inFlight, false);
   assert.equal(repo.paused, false);
+  assert.deepEqual(repo.backlog, { queued: 0, inFlight: 0, completed: 0 });
 });
 
 test('POST ?op=pause pauses a repository; JSON body carries repo', async () => {

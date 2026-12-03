@@ -5,12 +5,14 @@
 # observability route /api/hive-runner.
 #
 # Supervisor semantics (see README):
-#   tick every intervalMs; one round per repository at a time; at most
-#   maxConcurrentRepos repositories concurrently; no ready cards -> back off
-#   idleBackoffMs; round exception -> exponential backoff; maxConsecutiveFailures
-#   consecutive exceptions -> auto-paused (POST ?op=resume to clear).
+#   tick every intervalMs; dispatch every ready card (one subagent per task) and
+#   drain the queue, retrying when DSH subagent capacity is exhausted; one drain
+#   per repository at a time; at most maxConcurrentRepos repositories
+#   concurrently; no ready cards -> back off idleBackoffMs; drain exception ->
+#   exponential backoff; maxConsecutiveFailures consecutive exceptions ->
+#   auto-paused (POST ?op=resume to clear).
 #
-# This plugin never invokes `hive-run --watch`: it schedules rounds itself.
+# This plugin never invokes `hive-run --watch`: it schedules its own rounds.
 - insert:
     - id: hive-runner
       name: dsh-hive-runner
@@ -28,7 +30,7 @@
         discoverDepth: 3
         discoverIntervalMs: 600000
         # Tick period (ms). Per-repository scheduling is independent of this:
-        # a running round or a backoff does not block another repository.
+        # a running drain or a backoff does not block another repository.
         intervalMs: 30000
         # No-work backoff (ms): a repository with no ready cards is skipped this
         # long instead of re-reading the board on every tick.
@@ -41,14 +43,26 @@
         maxConsecutiveFailures: 3
         # Repositories paused at startup (absolute paths). Manual resume works.
         paused: []
-        # Claim identity / claim TTL / cards taken per round.
+        # Claim identity / claim TTL.
         agent: dsh
         ttl: 5m
-        concurrency: 3
+        # OPTIONAL per-role operating cap, per repository. Default null =
+        # unlimited: every ready card is dispatched, one subagent per task, so
+        # the number of workers equals the current ready-task count. Configure
+        # an object only for load-shedding, for example { coder: 5 } caps coder
+        # workers while every other role stays unlimited; { queen: 0 } disables
+        # the queen role. Roles not listed stay unlimited.
+        # The real ceiling is DSH's subagent.maxActiveSubagents (profile) and the
+        # model provider's rate limits; capacity rejections are queued and
+        # retried, never dropped. Token cost grows linearly with concurrency.
+        roleConcurrency: null
+        # Delay (ms) before retrying queued cards when DSH subagent capacity is
+        # exhausted (ACTIVATION_LIMIT_REACHED).
+        capacityRetryMs: 2000
         # Subagent provider used to run card workers (spawn is the shipped
         # in-process fresh-child backend).
         provider: spawn
-        # Optional: parent a supervisor round with this live session instead of
+        # Optional: parent supervisor card workers with this live session instead of
         # the first live agent. Without a live parent agent a round is deferred,
         # not failed.
         parentSession: null

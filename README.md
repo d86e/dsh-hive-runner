@@ -5,6 +5,12 @@ A DSH host plugin for [Hive](https://github.com/d86e/hive). It turns the old
 service with an effect-owned timer that keeps taking Hive cards for a registry
 of repositories while the Web UI is closed.
 
+Concurrency is **demand-driven**: every ready task gets its own subagent. The
+number of worker bees equals the current ready-task count, not a configured
+number. Real capacity is owned by DSH's `subagent.maxActiveSubagents` and by the
+model provider; when that capacity is exhausted the supervisor **queues and
+retries**, it never drops a card.
+
 No extra HTTP server, no extra port: the plugin uses DSH's own shell seam
 (`ctx.shell`), subagent seam (`ctx.subagents`) and same-origin Connection
 Fetch route. It never imports `node:child_process`, because spawning directly
@@ -17,33 +23,45 @@ English | [中文](README.zh-CN.md)
 
 | Surface | Purpose |
 | --- | --- |
-| `HiveSupervisor` (`ctx.hiveSupervisor`) | Resident, repository-scoped scheduler: tick, run one round, back off, auto-pause |
-| `GET /api/hive-runner?op=status` | Per-repository `{ repo, state, lastRoundAt, lastError, inFlight, paused }` |
+| `HiveSupervisor` (`ctx.hiveSupervisor`) | Resident, repository-scoped scheduler: tick, drain the ready queue, back off, auto-pause |
+| `GET /api/hive-runner?op=status` | Per-repository `{ repo, state, lastRoundAt, lastError, inFlight, paused, backlog }` |
 | `POST /api/hive-runner?op=pause` | Pause one repository (`repo` in the JSON body or query string) |
 | `POST /api/hive-runner?op=resume` | Resume one repository and clear its failure budget |
-| `hive_run_round` tool | Run one round now in one repository (model-triggered) |
+| `hive_run_round` tool | Drain the ready queue now in one repository (model-triggered) |
 | `hive_tasks_ready` tool | `hive-tasks ready --json` |
 | `hive_board` tool | `hive board --json` |
 | `hive_supervisor_status` tool | Same payload as `op=status` |
 
 ## Supervisor semantics
 
-A round = read ready cards → claim each → run it as a DSH subagent → verify that
-HEAD moved and that the card's acceptance command passes → record `done`/`fail`.
-All Hive/git commands go through `ctx.shell` with an allowlist:
+A round = read **all** ready cards → claim each card → run it as a DSH subagent →
+verify that HEAD moved and that the card's acceptance command passes → record
+`done`/`fail`. All Hive/git commands go through `ctx.shell` with an allowlist:
 `hive-tasks ready|claim|show|done|fail --json` (plus the fixed
 `git rev-parse HEAD` probe and the card's own acceptance command).
 
-Per repository, one round at a time. Distinct repositories may run concurrently
-up to `maxConcurrentRepos` (default 2).
+- **One task, one subagent.** The default concurrency policy is unlimited: the
+  number of workers equals the number of ready cards in the repository.
+- **Per repository serial.** One repository has at most one drain in flight;
+  distinct repositories may run concurrently up to `maxConcurrentRepos`
+  (default 2).
+- **Optional role caps.** `roleConcurrency` defaults to `null` (unlimited).
+  Configure an object only as an operations throttle; listed roles are capped,
+  unlisted roles stay unlimited, and `0` disables a role
+  (e.g. `{ coder: 5 }` or `{ queen: 0 }`).
+- **Capacity is queued, not dropped.** When DSH rejects a subagent start with
+  `ACTIVATION_LIMIT_REACHED` (`subagent.maxActiveSubagents` exhausted), the
+  claimed card goes back to the head of the in-memory queue, waits
+  `capacityRetryMs` and is retried. `status` exposes the queue as
+  `backlog: { queued, inFlight, completed }`.
 
 ```text
         new / resume
              │
              ▼
-          ┌──────┐  tick due + ready cards   ┌─────────┐  round ok   ┌──────┐
-          │ idle │ ───────────────────────▶ │ running │ ──────────▶ │ idle │
-          └──────┘                            └─────────┘             └──────┘
+          ┌──────┐  tick due + ready cards   ┌─────────┐   drain done   ┌──────┐
+          │ idle │ ───────────────────────▶ │ running │ ─────────────▶ │ idle │
+          └──────┘                            └─────────┘                └──────┘
              │                                  │   ▲
              │ tick due, no ready cards         │   │ exception (1st, 2nd)
              ▼                                  ▼   │
@@ -59,9 +77,9 @@ up to `maxConcurrentRepos` (default 2).
 
 | State | Meaning | Next attempt |
 | --- | --- | --- |
-| `idle` | Registered, waiting; last round succeeded or nothing ran yet | next tick after `intervalMs` (30 s) |
-| `running` | One round in flight for this repository (`inFlight: true`) | when it settles |
-| `backoff` | No ready cards, or the last round threw | no cards: `idleBackoffMs` (120 s); exception: `min(idleBackoffMs, intervalMs·2^failures)` → 60 s, 120 s |
+| `idle` | Registered, waiting; last drain succeeded or nothing ran yet | next tick after `intervalMs` (30 s) |
+| `running` | A drain is in flight for this repository (`inFlight: true`) | when it settles |
+| `backoff` | No ready cards, or the last drain threw | no cards: `idleBackoffMs` (120 s); exception: `min(idleBackoffMs, intervalMs·2^failures)` → 60 s, 120 s |
 | `paused` | Skipped by every tick until a human resumes it | none |
 
 - **Pause** a repository in three ways: config `paused: ["/abs/repo"]` at load,
@@ -71,22 +89,39 @@ up to `maxConcurrentRepos` (default 2).
   clears `consecutiveFailures` and `lastError`. An auto-paused repository never
   resumes itself: that is the point of the failure budget.
 - Card-level failures are **not** round exceptions: a card that produces no
-  commit or fails acceptance is recorded as `fail` and the round continues.
+  commit or fails acceptance is recorded as `fail` and the drain continues.
 - Environmental errors (no live DSH agent to parent a subagent, no subagent
   provider) are **deferrable**: they set `lastError` and back off for
   `idleBackoffMs`, but do not count towards auto-pause.
 - The supervisor starts with one immediate tick, then one tick every
-  `intervalMs`. Per-repository due times mean a long round in one repository
+  `intervalMs`. Per-repository due times mean a long drain in one repository
   never blocks another.
 - The timer lives in a Cordis effect, so it follows the host plugin lifecycle:
   it keeps running when the browser tab closes and stops when the plugin unloads.
+
+### Capacity: how many bees can actually fly
+
+`roleConcurrency` and the supervisor's own limits are **not** the real
+ceiling. The real ceiling is DSH's profile setting
+`subagent.maxActiveSubagents` (the desktop profile default is 80 — verify your
+profile) plus the model provider's rate limits.
+
+- If a tick finds 200 ready cards, the supervisor queues 200 work items and starts
+  as many as DSH admits; the rest show up as `backlog.queued` and are retried
+  after `capacityRetryMs` (default 2 s) until they complete.
+- To run more concurrently, raise `subagent.maxActiveSubagents` in the DSH
+  profile (for example to 128) **and** check the provider's rate limits. Token
+  consumption grows roughly linearly with the number of concurrent subagents, so
+  measure a small repository first and ramp up.
+- If you need a hard, predictable ceiling for ops (load-shedding, cost control),
+  use `roleConcurrency` — for example `{ coder: 5, tester: 2 }`.
 
 ### Why a live agent can matter
 
 DSH's subagent seam parents every child on an Agent. Tool-triggered rounds use
 the calling agent. Supervisor rounds have no tool call, so they use
 `parentSession` when configured, otherwise the first live agent. If no session
-is live, the round is deferred (status `lastError` explains it, state
+is live, the drain is deferred (status `lastError` explains it, state
 `backoff`, no auto-pause) until a session opens. Opening a DSH session restores
 work without touching the supervisor.
 
@@ -113,13 +148,14 @@ keys are accepted as plugin `config`:
 | `discoverIntervalMs` | `600000` | Re-discovery period |
 | `intervalMs` | `30000` | Tick period |
 | `idleBackoffMs` | `120000` | No-work backoff per repository |
-| `maxConcurrentRepos` | `2` | Cross-repository concurrency cap (one round per repo) |
+| `maxConcurrentRepos` | `2` | Cross-repository concurrency cap (one drain per repo) |
 | `maxConsecutiveFailures` | `3` | Round exceptions before auto-pause |
 | `paused` | `[]` | Absolute repositories paused at load |
 | `agent` / `ttl` | `dsh` / `5m` | Claim identity / claim TTL |
-| `concurrency` | `3` | Ready cards read per round |
+| `roleConcurrency` | `null` | Optional per-role concurrent-worker caps; `null` = unlimited, unlisted roles unlimited, `0` disables |
+| `capacityRetryMs` | `2000` | Retry delay for capacity-queued cards |
 | `provider` | `spawn` | Subagent provider used for card workers |
-| `parentSession` | `null` | Pin supervisor rounds to one live session |
+| `parentSession` | `null` | Pin supervisor drains to one live session |
 | `cwd` | `process.cwd()` | Default repository for tool calls without `repo` |
 | `tasksBin` / `hiveBin` / `gitBin` | PATH | Binary overrides; `HIVE_TASKS_BIN` / `HIVE_BIN` win over the first two |
 | `cliTimeoutMs` / `headTimeoutMs` / `acceptanceTimeoutMs` | `120000` / `30000` / `900000` | Command timeouts |
@@ -155,28 +191,34 @@ curl -s -X POST 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=resume&repo=%2Fa
   "idleBackoffMs": 120000,
   "maxConcurrentRepos": 2,
   "maxConsecutiveFailures": 3,
+  "roleConcurrency": null,
+  "capacityRetryMs": 2000,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "repos": [
     {
       "repo": "/abs/repo",
-      "state": "backoff",
+      "state": "running",
       "lastRoundAt": "2026-12-04T00:00:01.000Z",
       "lastError": null,
-      "inFlight": false,
+      "inFlight": true,
       "paused": false,
       "pausedBy": null,
       "pausedReason": null,
-      "nextAttemptAt": "2026-12-04T00:02:00.000Z",
+      "nextAttemptAt": null,
       "consecutiveFailures": 0,
       "lastCards": 0,
-      "lastResults": 0
+      "lastResults": 0,
+      "backlog": { "queued": 37, "inFlight": 80, "completed": 12 }
     }
   ]
 }
 ```
 
-Unknown `op` → `400`. Missing `repo` → `400`. Unknown `repo` → `404`.
+`backlog.queued` = cards waiting for DSH capacity (or a role cap);
+`backlog.inFlight` = card workers currently running; `backlog.completed` =
+cards finished in the current/last drain. Unknown `op` → `400`. Missing
+`repo` → `400`. Unknown `repo` → `404`.
 
 ## Install
 
@@ -191,24 +233,38 @@ dsh plugin --profile desktop add /path/to/dsh-hive-runner
 npm test          # or: node --test test/*.test.js
 ```
 
-The suite is a pure shim (no DSH process, no timers, no real CLI) and covers the
-tick decisions (ready → run, empty → backoff, paused → skip, 3 failures →
-auto-pause), pause/resume routing, the command allowlist and quoting, discovery,
-the round runner (done/fail paths), and an architecture guard that the plugin
-never spawns child processes.
+The suite is a pure shim (no DSH process, no timers, no real CLI) and covers:
+default unlimited dispatch of N ready cards, capacity-exhaustion queueing
+without dropping a card, optional role caps queueing the excess, the tick state
+machine (ready → run, empty → backoff, paused → skip, 3 failures → auto-pause),
+pause/resume routing, the command allowlist and quoting, discovery, card
+done/fail paths, and an architecture guard that the plugin never spawns child
+processes.
 
 ## Risks / limits
 
 - Depends on DSH 0.2.2-rc.* public host APIs (`ctx.shell`, `ctx.subagents`,
   `ctx.tools`, `connection.fetch.register`); re-run the suite on DSH upgrades.
-- Supervisor rounds are agentless: the deployment sandbox default applies, with
+- **Capacity is external and finite.** DSH's `subagent.maxActiveSubagents`
+  (desktop profile default 80 — check your profile) and provider rate limits cap
+  real parallelism. Over-capacity cards wait in `backlog.queued` and are retried;
+  raising `maxActiveSubagents` (for example 128) increases throughput, but
+  token consumption grows roughly linearly with concurrency — start with a small
+  repository and ramp up. Use `roleConcurrency` if you need a deterministic cap.
+- Queued cards hold their Hive claim while waiting; if the queue outlives the
+  claim TTL (`ttl`, default 5m) the card becomes reclaimable and the queued copy
+  is skipped as "claim held/lost". Raise `ttl` for large backlogs.
+- Supervisor drains are agentless: the deployment sandbox default applies, with
   the repository pinned as the policy workspace root. A `read-only` deployment
   mode makes claim/write commands fail (recorded in `lastError`), by design.
-- Card workers need a live parent Agent (see above); without one rounds defer.
+- Card workers need a live parent Agent (see above); without one drains defer.
 - A card's `acceptance` command is repository-controlled shell, run under the
   same sandbox policy; treat the repository as trusted input.
-- The claim TTL (`ttl`, default 5m) is not renewed while a subagent runs; raise
-  `ttl` for long cards.
+- A drain keeps waiting for DSH capacity (with `capacityRetryMs` retries) while
+  the queue is non-empty; if other agents hold every subagent slot for a long
+  time, pause the repository through the API instead of expecting a timeout.
+- The in-memory queue does not survive a DSH restart; claimed cards return to the
+  board after the claim TTL.
 - `hive-tasks` must be on the host PATH or configured explicitly.
 
 ## License

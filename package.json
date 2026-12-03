@@ -1,7 +1,7 @@
 {
   "name": "dsh-hive-runner",
-  "version": "0.3.0",
-  "description": "DSH host plugin for Hive: a resident repository supervisor, Hive tools, and a status/pause API.",
+  "version": "0.5.0",
+  "description": "DSH host plugin for Hive: a resident, demand-driven repository supervisor, Hive tools, and a status/pause API.",
   "type": "module",
   "main": "./index.js",
   "files": [

@@ -50,12 +50,23 @@ function fakeCtx(parts) {
 test('ready builds an allowlisted command and parses cards', async () => {
   const { shell, requests } = fakeShell({ stdout: JSON.stringify([{ id: 'card-1' }]) });
   const ctx = fakeCtx({ shell });
-  const commands = createCommands({ ctx, config: { tasksBin: 'hive-tasks', hiveBin: 'hive', gitBin: 'git', concurrency: 3, agent: 'dsh', ttl: '5m', cliTimeoutMs: 1000, headTimeoutMs: 1000, acceptanceTimeoutMs: 1000 } });
-  const cards = await commands.ready('/repo', { limit: 2 });
+  const commands = createCommands({ ctx, config: { tasksBin: 'hive-tasks', hiveBin: 'hive', gitBin: 'git', agent: 'dsh', ttl: '5m', cliTimeoutMs: 1000, headTimeoutMs: 1000, acceptanceTimeoutMs: 1000 } });
+  const cards = await commands.ready('/repo', { limit: 2, role: 'coder' });
   assert.deepEqual(cards, [{ id: 'card-1' }]);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].workdir, '/repo');
-  assert.equal(requests[0].command, 'hive-tasks ready --json --limit 2');
+  assert.equal(requests[0].command, 'hive-tasks ready --json --limit 2 --role \'coder\'');
+
+  // Default: no limit, no role filter — every ready card is fetched.
+  const all = await commands.ready('/repo');
+  assert.deepEqual(all, [{ id: 'card-1' }]);
+  assert.equal(requests[1].command, 'hive-tasks ready --json');
+
+  assert.equal(buildCommand('ready', { limit: 3 }), 'hive-tasks ready --json --limit 3');
+  assert.throws(
+    () => buildCommand('ready', { role: 'bad role' }),
+    (error) => error instanceof HiveCommandError && error.code === 'hive/invalid-argument',
+  );
 });
 
 test('claim/show/done/fail are the only card commands and validate their arguments', () => {
@@ -94,7 +105,7 @@ test('quoted values cannot break out of the bash -c string', () => {
 });
 
 test('a non-zero exit becomes a coded HiveCommandError unless the caller wants the raw result', async () => {
-  const config = { tasksBin: 'hive-tasks', hiveBin: 'hive', gitBin: 'git', concurrency: 3, agent: 'dsh', ttl: '5m', cliTimeoutMs: 1000, headTimeoutMs: 1000, acceptanceTimeoutMs: 1000 };
+  const config = { tasksBin: 'hive-tasks', hiveBin: 'hive', gitBin: 'git', agent: 'dsh', ttl: '5m', cliTimeoutMs: 1000, headTimeoutMs: 1000, acceptanceTimeoutMs: 1000 };
   const failing = fakeShell({ exitCode: 2, stderr: 'no such task: card-9' });
   const commands = createCommands({ ctx: fakeCtx({ shell: failing.shell }), config });
   await assert.rejects(commands.show('/repo', 'card-9'), (error) => {
@@ -116,7 +127,7 @@ test('head parses the current commit sha', async () => {
   const { shell } = fakeShell({ stdout: HEAD + '\n' });
   const commands = createCommands({
     ctx: fakeCtx({ shell }),
-    config: { tasksBin: 'hive-tasks', hiveBin: 'hive', gitBin: 'git', concurrency: 3, agent: 'dsh', ttl: '5m', cliTimeoutMs: 1000, headTimeoutMs: 1000, acceptanceTimeoutMs: 1000 },
+    config: { tasksBin: 'hive-tasks', hiveBin: 'hive', gitBin: 'git', agent: 'dsh', ttl: '5m', cliTimeoutMs: 1000, headTimeoutMs: 1000, acceptanceTimeoutMs: 1000 },
   });
   assert.equal(await commands.head('/repo'), HEAD);
 });
@@ -140,7 +151,7 @@ test('agentless supervisor calls pin the sandbox workspace root to the repositor
   const ctx = fakeCtx({ shell, sandboxPolicy });
   const commands = createCommands({
     ctx,
-    config: { tasksBin: 'hive-tasks', hiveBin: 'hive', gitBin: 'git', concurrency: 3, agent: 'dsh', ttl: '5m', cliTimeoutMs: 1000, headTimeoutMs: 1000, acceptanceTimeoutMs: 1000 },
+    config: { tasksBin: 'hive-tasks', hiveBin: 'hive', gitBin: 'git', agent: 'dsh', ttl: '5m', cliTimeoutMs: 1000, headTimeoutMs: 1000, acceptanceTimeoutMs: 1000 },
   });
 
   await commands.ready('/repo/a');
