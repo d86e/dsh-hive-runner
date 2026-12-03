@@ -23,6 +23,8 @@ iterations of the plugin before this repository was published.
 - `status` exposes `queenSessionId` and the workers of each repository keep their
   `sessionId`/`parentSource: "queen"`; last-run records carry `parentSource: "queen"`
   as well.
+- Requires `dsh-hive-panel` 0.2.3 or newer: its init/queen activation registers the
+  queen Session and every panel snapshot re-registers it after a plugin restart.
 
 
 ## [0.6.6] - 2026-12-04

@@ -49,7 +49,7 @@ worker 跑在**女王会话**里：你打开 Hive 面板并完成 `hive init`（
 - [hive](https://github.com/d86e/hive) 与 [hive-tasks](https://github.com/d86e/hive-tasks)。
   `hive-tasks` 和 `hive` 默认按 PATH 名调用，shell 找不到时自动用 `npx` 重试；`tasksBin`/`hiveBin` 可以显式固定可执行文件。
 - 已经用 Hive 初始化过的仓库（`hive init`），除非开启自动发现。
-- [Hive 面板](https://github.com/d86e/dsh-hive-panel)不是必须的，但它是改上限、暂停/恢复仓库最方便的方式。
+- [Hive 面板](https://github.com/d86e/dsh-hive-panel) **0.2.3 或更新**。在面板里初始化仓库时会登记女王会话（每次面板访问都会重新登记）；没有这个登记 supervisor 会一直等待、不派发。
 
 ## 安装
 

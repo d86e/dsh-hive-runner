@@ -85,8 +85,10 @@ own session.
   are called by their PATH names by default and retried through `npx` when the shell
   cannot find them; `tasksBin`/`hiveBin` pin an explicit executable instead.
 - Repositories already initialised with Hive (`hive init`), unless you enable discovery.
-- The [Hive panel](https://github.com/d86e/dsh-hive-panel) is not required, but it is the
-  easiest way to change limits and pause/resume a repository.
+- The [Hive panel](https://github.com/d86e/dsh-hive-panel) **0.2.3 or newer**. It
+  registers the queen conversation when you initialise the repository there (and
+  re-registers it on every panel access); without that registration the supervisor
+  waits and dispatches nothing.
 
 ## Install
 
