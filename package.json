@@ -43,6 +43,14 @@
   ],
   "license": "MIT",
   "author": "Tommy <thf85@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/d86e/dsh-hive-runner.git"
+  },
+  "bugs": {
+    "url": "https://github.com/d86e/dsh-hive-runner/issues"
+  },
+  "homepage": "https://github.com/d86e/dsh-hive-runner#readme",
   "publishConfig": {
     "access": "public"
   },
