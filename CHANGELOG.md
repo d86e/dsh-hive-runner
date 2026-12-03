@@ -19,6 +19,10 @@ iterations of the plugin before this repository was published.
   failure records keep them. Records without an activation stay byte-identical
   to the previous shape.
 
+### Published
+
+- npm: `dsh-hive-runner@0.6.4` on 2026-12-04.
+
 ## [0.6.3] - 2026-12-04
 
 ### Added
