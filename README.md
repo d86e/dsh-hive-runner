@@ -11,9 +11,9 @@ number. Real capacity is owned by DSH's `subagent.maxActiveSubagents` and by the
 model provider; when that capacity is exhausted the supervisor **queues and
 retries**, it never drops a card.
 
-No extra HTTP server, no extra port: the plugin uses DSH's own shell seam
-(`ctx.shell`), subagent seam (`ctx.subagents`) and same-origin Connection
-Fetch route. It never imports `node:child_process`, because spawning directly
+No extra HTTP server, no extra port: the plugin uses DSH's own command
+execution (`ctx.shell`), subagent service (`ctx.subagents`) and same-origin
+Connection Fetch route. It never imports `node:child_process`, because spawning directly
 would bypass the sandbox, session policy, credential scrubbing, output caps and
 cancellation (see `dsh-hive-panel/docs/RESEARCH.md` §1).
 
@@ -31,6 +31,41 @@ English | [中文](README.zh-CN.md)
 | `hive_tasks_ready` tool | `hive-tasks ready --json` |
 | `hive_board` tool | `hive board --json` |
 | `hive_supervisor_status` tool | Same payload as `op=status` |
+
+## How many bees
+
+- **One ready card, one subagent.** A repository's worker count is whatever is
+  ready at that moment: ten ready cards start ten workers, two start two. The
+  cards decide the number; no configured concurrency does.
+- **`roleConcurrency` is an operations throttle, not the worker count.** It
+  defaults to `null` (unlimited). Configure it only to cap selected roles per
+  repository; unlisted roles stay unlimited and `0` disables a role
+  (`{ coder: 5 }`, `{ queen: 0 }`).
+- **The hard ceiling is DSH's subagent capacity.** `subagent.maxActiveSubagents`
+  in the DSH profile (plus the model provider's rate limits) decides how many can
+  actually run. When DSH rejects a start with `ACTIVATION_LIMIT_REACHED`, the
+  already-claimed card goes back into the queue, waits `capacityRetryMs`
+  (default 2 s) and is retried — it is never dropped. `status` reports the queue
+  as `backlog: { queued, inFlight, completed }`.
+- **Watch and control it on the same route.** `GET
+  /api/hive-runner?op=status` lists every repository with its state and backlog;
+  `POST ?op=pause` / `?op=resume` with `{ "repo": "/abs/repo" }` stops or
+  restarts one repository. A repository auto-pauses after 3 consecutive round
+  exceptions by default; `resume` clears the failure budget.
+
+```bash
+# queued / running counts for every repository
+curl -s 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=status' | jq '.repos[] | {repo, state, backlog}'
+
+# stop and restart one repository
+curl -s -X POST 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=pause' \
+  -H 'content-type: application/json' -d '{"repo":"/abs/repo"}'
+curl -s -X POST 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=resume' \
+  -H 'content-type: application/json' -d '{"repo":"/abs/repo"}'
+```
+
+The **Capacity** subsection below keeps the operational detail: raising
+`maxActiveSubagents`, token cost, and the claim-TTL caveat for large queues.
 
 ## Supervisor semantics
 
@@ -118,7 +153,7 @@ profile) plus the model provider's rate limits.
 
 ### Why a live agent can matter
 
-DSH's subagent seam parents every child on an Agent. Tool-triggered rounds use
+DSH's subagent service parents every child on an Agent. Tool-triggered rounds use
 the calling agent. Supervisor rounds have no tool call, so they use
 `parentSession` when configured, otherwise the first live agent. If no session
 is live, the drain is deferred (status `lastError` explains it, state
@@ -222,10 +257,35 @@ cards finished in the current/last drain. Unknown `op` → `400`. Missing
 
 ## Install
 
-```bash
-dsh plugin --profile desktop add /path/to/dsh-hive-runner
-# restart DSH, then configure repos (config.repos or autoDiscover)
+Install into the profile that boots the DSH host where you want the supervisor to
+run. For the **desktop** profile (the one the DSH Desktop app runs), edit it by
+hand — `dsh plugin --profile desktop ...` refuses because that profile is
+managed exclusively by the Electron application:
+
+```diff
+   "dependencies": {
++    "dsh-hive-runner": "link:/path/to/dsh-hive-runner",
+   },
+   "dsh": {
+     "profile": {
+       "bundles": [
++        "dsh-hive-runner"
+       ]
+     }
+   }
 ```
+
+```bash
+cd ~/.dsh/profiles/desktop
+pnpm install
+```
+
+The trailing JSON comma depends on where the entry lands: keep it when
+another dependency follows, drop it for the last one. Add `config.repos` (or
+`autoDiscover`) to the `hive-runner` entry in the profile's `cordis.patch.yml`,
+then restart DSH. On a CLI profile such as `web` you
+can also use `dsh plugin --profile web add /path/to/dsh-hive-runner`; check that
+`bundles` in that profile's `package.json` lists `dsh-hive-runner`.
 
 ## Tests
 
@@ -234,7 +294,7 @@ npm test          # or: node --test test/*.test.js
 ```
 
 The suite is a pure shim (no DSH process, no timers, no real CLI) and covers:
-default unlimited dispatch of N ready cards, capacity-exhaustion queueing
+the default unlimited start of N ready cards, capacity-exhaustion queueing
 without dropping a card, optional role caps queueing the excess, the tick state
 machine (ready → run, empty → backoff, paused → skip, 3 failures → auto-pause),
 pause/resume routing, the command allowlist and quoting, discovery, card

@@ -4,7 +4,7 @@ DSH 的 [Hive](https://github.com/d86e/hive) 宿主插件。把原来「一次�
 
 并发是**按需派生**的：每张 ready 卡一个 subagent，蜂的数量 = 当前 ready 任务数，不是配置里写死的数字。真正的天花板是 DSH 的 `subagent.maxActiveSubagents` 和模型 provider 的限流；超出容量时 supervisor **排队并重试**，不会丢卡。
 
-不新增 HTTP 服务/端口：复用 DSH 自己的 shell seam（`ctx.shell`）、subagent seam（`ctx.subagents`）和同源 Connection Fetch route。插件不 import `node:child_process`；直接 spawn 会绕过 sandbox、会话策略、凭证擦除、输出上限与取消（见 `dsh-hive-panel/docs/RESEARCH.md` §1）。
+不新增 HTTP 服务/端口：复用 DSH 自己的命令执行层（`ctx.shell`）、子代理服务（`ctx.subagents`）和同源 Connection Fetch route。插件不 import `node:child_process`；直接 spawn 会绕过 sandbox、会话策略、凭证擦除、输出上限与取消（见 `dsh-hive-panel/docs/RESEARCH.md` §1）。
 
 [English](README.md) | 中文
 
@@ -20,6 +20,26 @@ DSH 的 [Hive](https://github.com/d86e/hive) 宿主插件。把原来「一次�
 | `hive_tasks_ready` 工具 | `hive-tasks ready --json` |
 | `hive_board` 工具 | `hive board --json` |
 | `hive_supervisor_status` 工具 | 与 `op=status` 相同的数据 |
+
+## 蜂的数量
+
+- **一张 ready 卡 = 一只子代理。** 仓库的 worker 数就是当前 ready 的卡数：十张 ready 卡起十个 worker，两张起两个。数量由任务卡决定，不是配置里写死的。
+- **`roleConcurrency` 只是运维限流，不是 worker 数。** 默认 `null`（不限）；只有配置了才按角色限制单仓库并发，未列出的角色仍然不限，`0` 表示禁用该角色（例如 `{ coder: 5 }`、`{ queen: 0 }`）。
+- **真正的上限是 DSH 的子代理容量。** DSH profile 的 `subagent.maxActiveSubagents`（再加模型 provider 的限流）决定同时能跑多少。DSH 以 `ACTIVATION_LIMIT_REACHED` 拒绝启动时，已 claim 的卡会放回队列，等 `capacityRetryMs`（默认 2 秒）后重试，不会丢卡；`status` 用 `backlog: { queued, inFlight, completed }` 显示这个队列。
+- **在同一条路由上观察和控制。** `GET /api/hive-runner?op=status` 列出每个仓库的状态和 backlog；`POST ?op=pause` / `?op=resume` 带 `{ "repo": "/abs/repo" }` 暂停或恢复一个仓库。默认连续 3 次轮次异常会自动暂停，`resume` 会清零失败预算。
+
+```bash
+# 每个仓库排队/正在跑多少
+curl -s 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=status' | jq '.repos[] | {repo, state, backlog}'
+
+# 暂停和恢复一个仓库
+curl -s -X POST 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=pause' \
+  -H 'content-type: application/json' -d '{"repo":"/abs/repo"}'
+curl -s -X POST 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=resume' \
+  -H 'content-type: application/json' -d '{"repo":"/abs/repo"}'
+```
+
+更细的运维细节（调大 `maxActiveSubagents`、token 成本、大队列下的 claim TTL 注意事项）见下面的「容量：到底能同时飞多少蜂」小节。
 
 ## Supervisor 语义
 
@@ -75,7 +95,7 @@ DSH 的 [Hive](https://github.com/d86e/hive) 宿主插件。把原来「一次�
 
 ### 为什么可能需要 live agent
 
-DSH 的 subagent seam 要求每个 child 都挂在一个 Agent 下。工具触发的轮次用调用方 agent；supervisor 的轮次没有工具调用，所以优先用 `parentSession`，否则用第一个 live agent。如果一个 session 都不 live，本轮按可延迟错误退避（`lastError` 说明原因，不自动暂停），等有 session 打开后自动继续，不需要动 supervisor。
+DSH 的子代理服务要求每个 child 都挂在一个 Agent 下。工具触发的轮次用调用方 agent；supervisor 的轮次没有工具调用，所以优先用 `parentSession`，否则用第一个 live agent。如果一个 session 都不 live，本轮按可延迟错误退避（`lastError` 说明原因，不自动暂停），等有 session 打开后自动继续，不需要动 supervisor。
 
 ## 与 `hive-run --watch` 的关系
 
@@ -161,10 +181,29 @@ curl -s -X POST 'http://127.0.0.1:<dsh-port>/api/hive-runner?op=resume&repo=%2Fa
 
 ## 安装
 
-```bash
-dsh plugin --profile desktop add /path/to/dsh-hive-runner
-# 重启 DSH，然后配置 config.repos 或 autoDiscover
+装到启动 DSH 宿主的那个 profile 里。**desktop** profile（DSH Desktop 应用跑的那个）只能手工改：`dsh plugin --profile desktop ...` 会以 `profile "desktop" is managed exclusively by the Electron application` 拒绝。
+
+`~/.dsh/profiles/desktop/package.json`：
+
+```diff
+   "dependencies": {
++    "dsh-hive-runner": "link:/path/to/dsh-hive-runner",
+   },
+   "dsh": {
+     "profile": {
+       "bundles": [
++        "dsh-hive-runner"
+       ]
+     }
+   }
 ```
+
+```bash
+cd ~/.dsh/profiles/desktop
+pnpm install
+```
+
+行尾 JSON 逗号按实际位置调整：后面还有依赖就保留，是最后一项就去掉。在 profile 的 `cordis.patch.yml` 里给 `hive-runner` entry 配 `config.repos`（或 `autoDiscover`），然后重启 DSH。用 `dsh web` 这类 CLI profile 时，也可以 `dsh plugin --profile web add /path/to/dsh-hive-runner`，装完确认该 profile `package.json` 的 `bundles` 里有 `dsh-hive-runner`。
 
 ## 测试
 
