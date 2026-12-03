@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.6.5] - 2026-12-04
+
+### Fixed
+
+- The running last-run record is now refreshed as soon as the worker activation is
+  accepted: it carries `sessionId`/`agentName` while the card is still in progress,
+  not only after the terminal write. Panels can therefore open the worker chat for a
+  card that is currently running instead of waiting for done/failed.
+
 ## [0.6.4] - 2026-12-04
 
 ### Added

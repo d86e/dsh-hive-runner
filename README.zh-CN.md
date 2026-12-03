@@ -62,7 +62,7 @@
 <details>
 <summary>手工改 profile（效果相同，仅在 CLI 不可用时使用）</summary>
 
-在 DSH Desktop 退出时，把 `"dsh-hive-runner": "^0.6.4"` 加进 profile 的
+在 DSH Desktop 退出时，把 `"dsh-hive-runner": "^0.6.5"` 加进 profile 的
 `dependencies`、把 `dsh-hive-runner` 加进 `dsh.profile.bundles`，然后
 `cd ~/.dsh/profiles/desktop && pnpm install`。
 

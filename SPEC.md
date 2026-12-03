@@ -1,6 +1,6 @@
 # dsh-hive-runner — protocol specification
 
-Status: 0.6.4, verified against DSH 0.2.2-rc.5.
+Status: 0.6.5, verified against DSH 0.2.2-rc.5.
 
 This document is normative for the host contract of the plugin. It is written for
 maintainers: user documentation is [README.md](README.md) and
@@ -207,9 +207,11 @@ Per card:
    `sessionId` (the child Session id returned by `startActivation`) and `agentName`
    (its model-facing child name); both keys are omitted when no activation was
    accepted, for example after a guard denial, so consumers can distinguish
-   "no worker chat" from an empty value. The file is overwritten per attempt, so
-   only the most recent run is kept; read failures and write failures are ignored
-   by the round and never change the card verdict.
+   "no worker chat" from an empty value. The running record is rewritten as soon as
+   the activation is accepted, so a card that is still in progress already exposes
+   its worker Session and name. The file is overwritten per attempt, so only the
+   most recent run is kept; read failures and write failures are ignored by the
+   round and never change the card verdict.
 
 The supervisor reads the Hive mode every round: in freeze mode only fix cards are
 dispatched, other ready cards stay on the board and are reported through `mode`,

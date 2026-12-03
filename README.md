@@ -92,7 +92,7 @@ DSH 0.2.2-rc.5):
 <details>
 <summary>Manual profile edit (same result, only needed when the CLI is unavailable)</summary>
 
-While DSH Desktop is not running, add `"dsh-hive-runner": "^0.6.4"` to the profile's
+While DSH Desktop is not running, add `"dsh-hive-runner": "^0.6.5"` to the profile's
 `dependencies`, add `dsh-hive-runner` to `dsh.profile.bundles`, then
 `cd ~/.dsh/profiles/desktop && pnpm install`.
 

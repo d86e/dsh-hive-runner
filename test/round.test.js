@@ -675,3 +675,44 @@ test('the attempt starts as running and only the latest record survives', async 
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('an in-progress card records the worker Session as soon as the activation starts', async () => {
+  const repo = tempRunRepo();
+  try {
+    let resolveOutcome;
+    const pending = new Promise((resolve) => {
+      resolveOutcome = resolve;
+    });
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx({ startResult: pending });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const running = runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+
+    // The activation was accepted but its result has not settled: the record on
+    // disk must already be the running one with the worker's Session identity.
+    let inProgress = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      try {
+        inProgress = readRun(repo, 'c1');
+      } catch {
+        inProgress = null;
+      }
+      if (inProgress !== null && inProgress.status === 'running' && inProgress.sessionId === 'child-1') break;
+    }
+    assert.equal(inProgress?.status, 'running', 'the record is still running while the worker works');
+    assert.equal(inProgress.sessionId, 'child-1', 'the running record carries the worker Session id');
+    assert.equal(inProgress.agentName, 'agent-1', 'the running record carries the worker name');
+    assert.equal(inProgress.endedAt, null);
+    assert.equal(inProgress.output, '');
+
+    resolveOutcome({ stopReason: 'completed', output: [{ type: 'text', text: 'final answer' }] });
+    const result = await running;
+    assert.equal(result.state, 'done');
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.status, 'done');
+    assert.equal(stored.sessionId, 'child-1', 'the terminal write keeps the worker Session id');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
