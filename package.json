@@ -1,6 +1,6 @@
 {
   "name": "dsh-hive-runner",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DSH host plugin for Hive: run a round of agent work from inside the harness.",
   "type": "module",
   "main": "./index.js",
