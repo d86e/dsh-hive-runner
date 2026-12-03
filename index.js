@@ -26,7 +26,6 @@ import { RepoLimits } from './lib/limits.js';
 import { drainQueue } from './lib/queue.js';
 import { createRoundRunner } from './lib/round.js';
 import { HiveSupervisor } from './lib/supervisor.js';
-import { SupervisorSession } from './lib/supervisor-session.js';
 
 export const name = 'hive-runner';
 /** Host services that must exist before the plugin loads. */
@@ -49,10 +48,10 @@ export function apply(ctx, config = {}) {
     if (typeof write === 'function') write.call(console, '[hive-runner]', ...args);
     else console.warn('[hive-runner]', ...args);
   };
-  // Every worker is parented to this dedicated host session, not to the user's
-  // current chat. Creation is attempted in the background; the round runner
-  // falls back to a live agent only if the host cannot create it.
-  const supervisorSession = new SupervisorSession({ ctx, config: resolved, log });
+  // The panel registers the queen conversation here (setQueenSession, also via
+  // POST ?op=queen). Every worker is parented to exactly that Session; before
+  // registration the supervisor does not dispatch at all.
+  const queenSession = { sessionId: null };
   let parentProviderImpl;
   const runner = createRoundRunner({
     ctx,
@@ -63,16 +62,9 @@ export function apply(ctx, config = {}) {
     log,
   });
   parentProviderImpl = async (explicit) => {
-    const agent = await supervisorSession.ensure();
-    if (agent !== undefined && agent !== null) {
-      return { agent, source: 'dedicated', sessionId: supervisorSession.sessionId };
-    }
-    const fallback = runner.resolveParent(explicit);
-    return {
-      agent: fallback,
-      source: 'fallback',
-      sessionId: fallback?.session?.id ?? fallback?.id,
-    };
+    const sessionId = queenSession.sessionId;
+    const agent = sessionId === null ? undefined : ctx.get('agents')?.get?.(sessionId);
+    return { agent, source: 'queen', sessionId };
   };
 
   const supervisor = new HiveSupervisor({
@@ -96,7 +88,7 @@ export function apply(ctx, config = {}) {
     runCard: runner.runCard,
     preflight: runner.preflight,
     activeRuns: (repo) => runner.activeRuns(repo),
-    supervisorInfo: () => supervisorSession.status(),
+    queenSession,
     readMode: (repo) => commands.mode(repo),
     logger: console,
     debug: resolved.debug,
@@ -108,20 +100,6 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => {
     supervisor.start();
     return () => supervisor.stop();
-  });
-  // Create and keep the dedicated supervisor session alive with the plugin
-  // lifecycle. This does not depend on any user session; while it is missing
-  // the retry timer keeps trying and status reports source=degraded/fallback.
-  ctx.effect(() => {
-    void supervisorSession.ensure();
-    const retry = setInterval(() => {
-      void supervisorSession.ensure();
-    }, 30_000);
-    retry.unref?.();
-    return async () => {
-      clearInterval(retry);
-      await supervisorSession.dispose();
-    };
   });
 
   // Optional: the Web/desktop composition provides `connection`. In a headless

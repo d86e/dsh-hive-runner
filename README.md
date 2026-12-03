@@ -63,18 +63,18 @@ the plugin never spawns processes outside the harness.
 
 ## Worker sessions
 
-Workers do **not** run inside your current chat session. At startup the plugin creates
-and keeps alive a dedicated host session titled **Hive supervisor**, and every card
-worker is parented to that session. As a result:
+Workers run in the **queen conversation**: the Session where you opened the Hive panel
+and finished `hive init` (or where the queen took over). The panel registers that
+Session with the supervisor, and from then on every card worker is parented to it — the
+workers show up as subagents in that same conversation, so you can open them from your
+own session.
 
-- Your own conversation stays clean — the card workers are not listed under it.
-- Card dispatch does not depend on you having a session open: the supervisor works with
-  zero user sessions and keeps running when the UI is closed.
-- The panel shows the dedicated session (with its session id) and marks a repository's
-  parent source as `dedicated`; it also links each live worker's own session.
-- If the host cannot create the dedicated session (or it is disposed), the supervisor
-  marks it `degraded`/`fallback` with the reason in status and only then falls back to a
-  live agent.
+- Nothing is dispatched before the queen Session is registered: status reports
+  `waiting: no-queen-session`, a startup-order hint rather than an error.
+- The supervisor keeps using exactly that registered Session; it never switches to a
+  different chat.
+- Once registered, dispatch works with zero other user sessions and keeps running when
+  the panel/UI is closed.
 
 ## Requirements
 
@@ -114,7 +114,7 @@ DSH 0.2.2-rc.5):
 <details>
 <summary>Manual profile edit (same result, only needed when the CLI is unavailable)</summary>
 
-While DSH Desktop is not running, add `"dsh-hive-runner": "^0.6.6"` to the profile's
+While DSH Desktop is not running, add `"dsh-hive-runner": "^0.6.7"` to the profile's
 `dependencies`, add `dsh-hive-runner` to `dsh.profile.bundles`, then
 `cd ~/.dsh/profiles/desktop && pnpm install`.
 

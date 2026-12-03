@@ -35,15 +35,13 @@
 
 ## Worker 会话归属
 
-worker **不会**跑在你当前的聊天会话里。插件启动时会创建并保持一个专用宿主会话
-**Hive supervisor**，每张卡的 worker 都以它为 parent。因此：
+worker 跑在**女王会话**里：你打开 Hive 面板并完成 `hive init`（或女王接管）的那个会话。
+面板会把这个 Session 登记给 supervisor；之后每张卡的 worker 都以它为 parent——
+子智能体就出现在同一个会话里，你可以直接点开。
 
-- 你自己的会话保持干净——卡片 worker 不会出现在你的会话下面。
-- 派活不依赖你打开会话：零个用户会话时 supervisor 仍能派发 ready 卡，界面关闭也照跑。
-- 面板会显示专用会话（含 session id），并把仓库的 parent source 标成 `dedicated`；
-  也能打开每个在跑 worker 自己的会话。
-- 如果宿主创建不了专用会话（或它被 dispose），supervisor 会把它标成
-  `degraded`/`fallback` 并在状态里写明原因，最后才回退到 live agent。
+- 女王会话登记前不派发：status 显示 `waiting: no-queen-session`，这是启动顺序提示，不是错误。
+- supervisor 始终使用登记的那个 Session，绝不会换成别的聊天窗口。
+- 登记之后，即使没有别的用户会话、面板/界面关闭，也会继续派发和运行。
 
 ## 环境要求
 
@@ -75,7 +73,7 @@ worker **不会**跑在你当前的聊天会话里。插件启动时会创建并
 <details>
 <summary>手工改 profile（效果相同，仅在 CLI 不可用时使用）</summary>
 
-在 DSH Desktop 退出时，把 `"dsh-hive-runner": "^0.6.6"` 加进 profile 的
+在 DSH Desktop 退出时，把 `"dsh-hive-runner": "^0.6.7"` 加进 profile 的
 `dependencies`、把 `dsh-hive-runner` 加进 `dsh.profile.bundles`，然后
 `cd ~/.dsh/profiles/desktop && pnpm install`。
 

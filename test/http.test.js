@@ -68,8 +68,41 @@ test('GET ?op=status returns the supervisor, per-repository and per-role state',
   assert.equal(repo.repo, REPO);
   assert.equal(repo.state, 'idle');
   assert.equal(repo.paused, false);
+  assert.equal(body.queenSessionId, null);
+  assert.equal(body.waiting, 'no-queen-session');
+  assert.equal(repo.waiting, 'no-queen-session');
   assert.deepEqual(repo.roles.coder, { limit: 5, live: 0, queued: 0 });
   assert.deepEqual(repo.backlog, { queued: 0, inFlight: 0, completed: 0 });
+});
+
+test('POST ?op=queen registers the queen session and clears waiting', async () => {
+  const supervisor = makeSupervisor();
+  const response = await call(supervisor, HIVE_RUNNER_PATH + '?op=queen', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 'queen-session-1' }),
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.op, 'queen');
+  assert.equal(body.queenSessionId, 'queen-session-1');
+  assert.equal(body.waiting, null);
+
+  const status = await call(supervisor, HIVE_RUNNER_PATH + '?op=status');
+  const snapshot = await status.json();
+  assert.equal(snapshot.queenSessionId, 'queen-session-1');
+  assert.equal(snapshot.waiting, null);
+});
+
+test('POST ?op=queen requires a sessionId', async () => {
+  const supervisor = makeSupervisor();
+  const missing = await call(supervisor, HIVE_RUNNER_PATH + '?op=queen', { method: 'POST' });
+  assert.equal(missing.status, 400);
+  assert.equal((await missing.json()).error.code, 'hive/missing-session-id');
+
+  const wrongMethod = await call(supervisor, HIVE_RUNNER_PATH + '?op=queen&sessionId=x');
+  assert.equal(wrongMethod.status, 405);
 });
 
 test('POST ?op=pause pauses a repository; JSON body carries repo', async () => {

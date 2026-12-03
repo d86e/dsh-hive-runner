@@ -59,12 +59,21 @@ function gates() {
 }
 
 function harness(options = {}) {
-  const { ready = {}, runCard, repo = REPO, ...overrides } = options;
+  const {
+    ready = {},
+    runCard,
+    repo = REPO,
+    // Existing tests assume the panel already registered the queen Session;
+    // the waiting tests pass their own empty queenSession.
+    queenSession = { sessionId: 'queen-default' },
+    ...overrides
+  } = options;
   let clock = T0;
   const readyCalls = [];
   const runCards = [];
   const supervisor = new HiveSupervisor({
     repos: [repo],
+    queenSession,
     intervalMs: INTERVAL,
     idleBackoffMs: IDLE,
     maxConcurrentRepos: 2,
@@ -311,6 +320,7 @@ test('cross-repository concurrency is capped and each repository stays serial', 
   let completed = 0;
   const supervisor = new HiveSupervisor({
     repos,
+    queenSession: { sessionId: 'queen-default' },
     intervalMs: INTERVAL,
     idleBackoffMs: IDLE,
     maxConcurrentRepos: 2,
@@ -357,6 +367,7 @@ function tempRepo() {
 function makePersistentSupervisor(repo, options = {}) {
   return new HiveSupervisor({
     repos: [repo],
+    queenSession: { sessionId: 'queen-default' },
     ...ROLE_DEFAULTS,
     ...options,
     now: () => T0,
@@ -496,31 +507,24 @@ test('status exposes the live workers with sessionId and start time', async () =
   const status = h.status();
   assert.deepEqual(status.workers, workers);
 });
-test('status exposes the dedicated supervisor session and parent source', async () => {
-  const h = harness({
-    supervisorInfo: () => ({
-      source: 'dedicated',
-      sessionId: 'sup-1',
-      title: 'Hive supervisor',
-      error: null,
-    }),
-  });
+test('status waits with no-queen-session until the queen Session is registered', async () => {
+  const queenSession = { sessionId: null };
+  const h = harness({ queenSession });
   await h.supervisor.tick();
-  const payload = h.supervisor.status();
-  assert.equal(payload.supervisorSessionId, 'sup-1');
-  assert.equal(payload.supervisorSessionSource, 'dedicated');
-  assert.equal(payload.supervisorSessionTitle, 'Hive supervisor');
-  assert.equal(payload.repos[0].parentSource, 'dedicated');
+  const before = h.supervisor.status();
+  assert.equal(before.queenSessionId, null);
+  assert.equal(before.waiting, 'no-queen-session');
+  assert.equal(before.repos[0].waiting, 'no-queen-session');
+
+  h.supervisor.setQueenSession('queen-session-1');
+  const after = h.supervisor.status();
+  assert.equal(after.queenSessionId, 'queen-session-1');
+  assert.equal(after.waiting, null);
+  assert.equal(after.repos[0].waiting, null);
 });
 
-test('status reports fallback when the dedicated session could not be created', async () => {
-  const h = harness({
-    supervisorInfo: () => ({ source: 'fallback', sessionId: null, title: null, error: 'no factory' }),
-  });
-  await h.supervisor.tick();
-  const payload = h.supervisor.status();
-  assert.equal(payload.supervisorSessionId, null);
-  assert.equal(payload.supervisorSessionSource, 'fallback');
-  assert.equal(payload.supervisorSessionError, 'no factory');
-  assert.equal(payload.repos[0].parentSource, 'fallback');
+test('setQueenSession rejects a blank session id', () => {
+  const h = harness({ queenSession: { sessionId: null } });
+  assert.throws(() => h.supervisor.setQueenSession(''), /non-empty string/);
 });
+

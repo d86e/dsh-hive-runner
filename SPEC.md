@@ -53,10 +53,8 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "repoRoleConcurrency": {},
   "defaultRoleConcurrency": 5,
   "capacityRetryMs": 2000,
-  "supervisorSessionId": "sup-session-id",
-  "supervisorSessionSource": "dedicated",
-  "supervisorSessionTitle": "Hive supervisor",
-  "supervisorSessionError": null,
+  "queenSessionId": "queen-session-id",
+  "waiting": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "repos": [
@@ -74,7 +72,7 @@ wrong method -> `405` (`hive/method-not-allowed`).
       "consecutiveFailures": 0,
       "lastCards": 0,
       "lastResults": 0,
-      "parentSource": "dedicated",
+      "waiting": null,
       "backlog": { "queued": 3, "inFlight": 5, "completed": 12 },
       "roles": {
         "coder": { "limit": 5, "live": 5, "queued": 3 },
@@ -87,7 +85,7 @@ wrong method -> `405` (`hive/method-not-allowed`).
           "agent": "dsh",
           "sessionId": "session-id",
           "agentName": "agent-1",
-          "parentSource": "dedicated",
+          "parentSource": "queen",
           "startedAt": "2026-12-04T00:00:03.000Z",
           "lastOutputAt": "2026-12-04T00:02:00.000Z",
           "heartbeat": "ok",
@@ -111,13 +109,13 @@ wrong method -> `405` (`hive/method-not-allowed`).
   immediately.
 - `roles[role].queued` — fetched cards waiting for a slot; they do not count as live.
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or last drain.
-- `supervisorSession*` — the dedicated host session that parents every worker:
-  its session id, `source` (`dedicated` | `degraded` | `fallback`), title and the
-  last reason it could not be created/kept alive.
-- `parentSource` — whether this repository's workers currently use the dedicated
-  supervisor session (`dedicated`) or a fallback live agent (`fallback`).
+- `queenSessionId` — the queen conversation registered by the panel; every worker is
+  parented to it. `waiting` is `"no-queen-session"` until that registration happens.
+- `waiting` — per repository (and top level) `"no-queen-session"` before the queen
+  Session is registered; then `null`. It is a startup-order hint, never an error.
 - `workers` — the cards currently running in this repository, each with
-  `cardId`, `role`, `agent`, `sessionId`, `agentName`, `parentSource`, `startedAt`, `lastOutputAt`,
+  `cardId`, `role`, `agent`, `sessionId`, `agentName`, `parentSource` (`queen`),
+  `startedAt`, `lastOutputAt`,
   `heartbeat` (`ok` | `warn`), `claimDeadline` and `timeoutAt`; the panel uses the
   Session id to open the worker chat.
 - `state` — `idle` | `running` | `backoff` | `paused`.
@@ -200,14 +198,16 @@ deployment policy with the repository pinned as the workspace root.
 
 ## 8. Round preconditions and worker protocol
 
-Every card worker is parented to a dedicated host Agent + Session titled `Hive
-supervisor`. The plugin creates it at startup through `ctx.agents.create()` and titles
-it with `ctx.sessionTitle.rename()`, keeps it alive with a retry timer, and never uses
-a user chat session as the parent when the dedicated one is available. Dispatch does
-not depend on any user session being live. If creation fails or the dedicated session
-is disposed, status reports `supervisorSessionSource: "degraded" | "fallback"` with
-`supervisorSessionError`, per-repository `parentSource` and the same source on live
-workers/run records; only then does the runner fall back to a live agent.
+Every card worker is parented to the **queen conversation**: the Session where the
+panel was initialised and the queen took over. The panel registers that Session id
+with the supervisor (`POST /api/hive-runner?op=queen { sessionId }` or
+`hiveSupervisor.setQueenSession()`); the registration lives in plugin memory and the
+next panel access re-registers it after a restart. Before registration the supervisor
+does not dispatch: the round is skipped and status reports
+`waiting: "no-queen-session"` (a startup-order hint, not an error). The supervisor
+always uses exactly the registered queen Session and never falls back to another
+Session or an arbitrary live agent. Once registered, dispatch does not depend on any
+other user session being live.
 
 Before every drain the supervisor requires a Hive-initialised repository whose
 `<repo>/.git/hooks/pre-commit` runs merge-on-commit (it mentions merge-on-commit or moc).

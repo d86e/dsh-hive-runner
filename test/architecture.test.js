@@ -43,6 +43,8 @@ test('the supervisor, limits store and observability route are wired in the plug
   assert.match(http, /methods: \['GET', 'POST'\]/);
   assert.match(http, /requestBody: 'buffered'/);
   assert.match(http, /op === 'limits'/);
+  assert.match(http, /op === 'queen'/);
+  assert.match(source, /queenSession/);
 });
 
 test('cordis.patch.yml documents the finite defaults for repos, interval, paused and role limits', () => {
@@ -77,7 +79,7 @@ test('user READMEs stay user-facing: protocol details live in docs/DESIGN.md', (
     assert.match(readme, /默认 5|default 5|five/i);
   }
   const design = read('docs/DESIGN.md');
-  for (const needle of ['/api/hive-runner', 'op=status', 'op=limits', 'roleLimits', 'backlog']) {
+  for (const needle of ['/api/hive-runner', 'op=status', 'op=limits', 'op=queen', 'roleLimits', 'backlog']) {
     assert.ok(design.includes(needle), 'DESIGN.md missing ' + needle);
   }
 });

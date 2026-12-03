@@ -11,20 +11,19 @@ iterations of the plugin before this repository was published.
 
 ### Fixed
 
-- Every card worker is now parented to a **dedicated host session** titled
-  `Hive supervisor`, created at plugin startup through the host-side agent/session
-  API. Workers no longer appear under the user's current chat session, and card
-  dispatch no longer depends on any user session being live: with zero user
-  sessions the tick still dispatches ready cards under the dedicated parent.
-- The dedicated session is created once and kept alive by a startup retry timer and
-  by the dispatch path; it survives the UI being closed. If the host cannot create
-  it (or it is disposed), status reports `supervisorSessionSource: "degraded" | "fallback"`
-  with the reason, and the runner falls back to a live agent only as a last resort.
-- `status` now exposes `supervisorSessionId`, `supervisorSessionSource`,
-  `supervisorSessionTitle` and `supervisorSessionError`; each repository reports
-  `parentSource`, and live workers / last-run records carry
-  `parentSource: "dedicated" | "fallback"` so panels can explain whose session a
-  worker belongs to.
+- Card workers are now parented to the **queen conversation** — the Session where the
+  panel was initialised and the queen took over. The panel registers that Session id
+  with the supervisor (`POST /api/hive-runner?op=queen { sessionId }`, or the
+  `hiveSupervisor.setQueenSession()` service), and every worker activation uses exactly
+  that parent, so the subagents appear in the user's own queen session instead of a
+  hidden session or an arbitrary live agent.
+- Nothing is dispatched before that registration: the supervisor skips the round and
+  status reports `waiting: no-queen-session` per repository (and at the top level),
+  which is a startup-order hint, not an error. It never falls back to another Session.
+- `status` exposes `queenSessionId` and the workers of each repository keep their
+  `sessionId`/`parentSource: "queen"`; last-run records carry `parentSource: "queen"`
+  as well.
+
 
 ## [0.6.6] - 2026-12-04
 

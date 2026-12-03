@@ -39,10 +39,8 @@ Response:
   "repoRoleConcurrency": {},
   "defaultRoleConcurrency": 5,
   "capacityRetryMs": 2000,
-  "supervisorSessionId": "sup-session-id",
-  "supervisorSessionSource": "dedicated",
-  "supervisorSessionTitle": "Hive supervisor",
-  "supervisorSessionError": null,
+  "queenSessionId": "queen-session-id",
+  "waiting": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "repos": [
@@ -60,7 +58,7 @@ Response:
       "consecutiveFailures": 0,
       "lastCards": 0,
       "lastResults": 0,
-      "parentSource": "dedicated",
+      "waiting": null,
       "backlog": { "queued": 3, "inFlight": 5, "completed": 12 },
       "roles": {
         "coder": { "limit": 5, "live": 5, "queued": 3 },
@@ -94,10 +92,10 @@ Response:
   against `live`).
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or
   last drain.
-- `supervisorSession*` — dedicated parent Session created at startup via
-  `ctx.agents.create()` and titled `Hive supervisor`; `source` is `dedicated`,
-  `degraded` (was disposed, recreate pending) or `fallback` (host could not create
-  it). Workers and run records carry the same `parentSource`.
+- `queenSessionId` — the queen conversation registered by the panel; every worker is
+  parented to exactly this Session. `waiting` is `"no-queen-session"` until the
+  registration arrives (startup-order hint, not an error); the supervisor never
+  falls back to another Session. Workers/run records carry `parentSource: "queen"`.
 - `workers` — live workers in this repository: `cardId`, `role`, `agent`,
   `sessionId`, `agentName`, `startedAt`, `lastOutputAt`, `heartbeat`
   (`ok`/`warn`), `claimDeadline`, `timeoutAt`. The Session id is written into the
@@ -131,6 +129,19 @@ Body:
 - Malformed values → `400` `hive/invalid-role-limits`; non-POST → `405`
   `hive/method-not-allowed`; unknown repo → `404`.
 
+### `POST ?op=queen`
+
+Body: `{ "sessionId": "<live queen Session id>" }`.
+
+- Registers the queen conversation that owns every worker. The panel calls this
+  when its init/queen activation succeeds (or calls the `hiveSupervisor`
+  service's `setQueenSession()` from the host side). Registration is in-memory;
+  after a plugin restart the next panel access re-registers it.
+- Until registration the supervisor does not dispatch: `status` reports
+  `waiting: "no-queen-session"` per repository and at the top level. This is a
+  startup-order hint, not an error; the supervisor never picks another Session.
+- Returns `{ ok: true, op: "queen", queenSessionId, waiting: null, repos: ... }`.
+- Missing `sessionId` -> `400` `hive/missing-session-id`; non-POST -> `405`.
 ## 3. Per-repository limits
 
 Precedence for one role in one repository:
