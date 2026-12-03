@@ -37,6 +37,15 @@ iterations of the plugin before this repository was published.
   terminal write, and the `lessons` summary (`{ count, scopes, error? }`) the panel
   reads to show how many lessons were read.
 
+### Fixed
+
+- The last-run record's `output` is now the worker's **final result message** only:
+  the text blocks of the last assistant message. Reasoning/thinking blocks, tool calls
+  and the narration around them are stripped, and the provider diagnostic is no longer
+  appended (the card verdict already carries the failure reason). If a provider returns
+  no typed text block, the last non-empty text is used as a fallback; a run with no
+  text at all falls back to the card verdict. The 200-line/32-KiB cap is unchanged.
+
 ### Removed
 
 - The consensus claim-expiry abort: the `leaseCheckMs` config key and

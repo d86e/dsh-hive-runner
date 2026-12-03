@@ -694,11 +694,55 @@ test('a done card writes the last-run record with the worker output and commit',
     assert.equal(stored.commit, AFTER);
     assert.equal(stored.sessionId, 'child-1', 'the done record keeps the worker Session id');
     assert.equal(stored.agentName, 'agent-1', 'the done record keeps the worker name');
-    assert.match(stored.output, /final answer/);
-    assert.match(stored.output, /provider note/);
+    assert.equal(stored.output, 'final answer', 'only the final assistant text is stored, not the diagnostic');
     assert.deepEqual(stored.lessons, { count: 0, scopes: ['.'] }, 'every attempt records its lesson read');
     assert.equal(Number.isNaN(Date.parse(stored.startedAt)), false);
     assert.equal(Number.isNaN(Date.parse(stored.endedAt)), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('thinking, reasoning and tool blocks never reach the last-run record', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx({
+      startResult: {
+        stopReason: 'completed',
+        output: [
+          { type: 'reasoning', text: 'private chain of thought\nstep two' },
+          { type: 'text', text: 'Done: merged the auth change.' },
+          { type: 'tool-call', name: 'bash', arguments: { command: 'npm test -- auth' } },
+        ],
+        diagnostic: 'provider note',
+      },
+    });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.output, 'Done: merged the auth change.', 'only the text block of the final assistant message');
+    assert.doesNotMatch(stored.output, /chain of thought/);
+    assert.doesNotMatch(stored.output, /step two/);
+    assert.doesNotMatch(stored.output, /npm test -- auth/);
+    assert.doesNotMatch(stored.output, /provider note/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('with no typed text block the last non-empty text is the fallback', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx({
+      startResult: { stopReason: 'completed', output: [{ type: 'reasoning', text: 'only reasoning text here' }] },
+    });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.equal(readRun(repo, 'c1').output, 'only reasoning text here');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

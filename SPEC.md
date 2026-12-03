@@ -230,8 +230,12 @@ Per card:
    `exitCode`/`commit`, optional `overlaps` (`[{ key, agent, task, expiresAt }]`, only
    entries with a non-empty string agent, capped at 100, omitted when empty), `lessons`
    (`{ count, scopes, error? }`: the number of deduplicated lessons read, the queries
-   used and the read error when one occurred), and `output` (the smaller of the
-   worker's last 200 lines and its last 32 KiB of UTF-8). A started worker activation
+   used and the read error when one occurred), and `output` (the worker's final
+   result message only: the text blocks of its last assistant message, with
+   reasoning/thinking, tool calls and the narration around them stripped; a provider
+   that returned no typed text block falls back to the last non-empty text, and a run
+   with no text at all falls back to the card verdict; capped to the smaller of the
+   last 200 lines and the last 32 KiB of UTF-8). A started worker activation
    also adds `sessionId` (the child Session id returned by `startActivation`) and
    `agentName` (its model-facing child name); both keys are omitted when no activation
    was accepted (for example an activation that threw, or a deferrable environment
