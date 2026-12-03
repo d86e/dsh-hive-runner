@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 import {
+  DEFAULT_CAPACITY_RETRY_MS,
+  DEFAULT_CARD_TIMEOUT_MS,
   DEFAULT_DEFAULT_ROLE_CONCURRENCY,
+  DEFAULT_HEARTBEAT_INTERVAL_MS,
+  DEFAULT_HEARTBEAT_WARN_MS,
+  DEFAULT_LEASE_CHECK_MS,
   DEFAULT_ROLE_CONCURRENCY,
   normalizeRepoKey,
   resolveConfig,
@@ -30,6 +35,15 @@ test('defaults match the documented supervisor configuration', () => {
   assert.equal(config.defaultRoleConcurrency, DEFAULT_DEFAULT_ROLE_CONCURRENCY);
   assert.deepEqual(config.repoRoleConcurrency, {});
   assert.equal(config.capacityRetryMs, 2_000);
+  assert.equal(config.capacityRetryMs, DEFAULT_CAPACITY_RETRY_MS);
+  assert.equal(config.cardTimeoutMs, 15 * 60_000);
+  assert.equal(config.cardTimeoutMs, DEFAULT_CARD_TIMEOUT_MS);
+  assert.equal(config.heartbeatWarnMs, 5 * 60_000);
+  assert.equal(config.heartbeatWarnMs, DEFAULT_HEARTBEAT_WARN_MS);
+  assert.equal(config.heartbeatIntervalMs, 30_000);
+  assert.equal(config.heartbeatIntervalMs, DEFAULT_HEARTBEAT_INTERVAL_MS);
+  assert.equal(config.leaseCheckMs, 1_000);
+  assert.equal(config.leaseCheckMs, DEFAULT_LEASE_CHECK_MS);
   assert.equal(config.agent, 'dsh');
   assert.equal(config.ttl, '5m');
   assert.equal(config.provider, 'spawn');
@@ -102,6 +116,9 @@ test('numeric and identity config is validated', () => {
   assert.throws(() => resolveConfig({ maxConcurrentRepos: 1.5 }), /positive integer/);
   assert.throws(() => resolveConfig({ maxConsecutiveFailures: 0 }), /positive integer/);
   assert.throws(() => resolveConfig({ discoverDepth: 99 }), /<= 8/);
+  assert.throws(() => resolveConfig({ cardTimeoutMs: 0 }), /positive number/);
+  assert.throws(() => resolveConfig({ heartbeatWarnMs: -1 }), /positive number/);
+  assert.throws(() => resolveConfig({ leaseCheckMs: 'fast' }), /positive number/);
   assert.throws(() => resolveConfig({ agent: 'not a safe agent' }), /safe identity/);
   assert.throws(() => resolveConfig({ ttl: '5 minutes' }), /ttl must look like/);
   assert.throws(() => resolveConfig({ autoDiscover: 'yes' }), /boolean/);

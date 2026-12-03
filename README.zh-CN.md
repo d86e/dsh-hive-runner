@@ -104,7 +104,9 @@
 
 要暂停/恢复整个仓库，用同一个 Runner 标签页里的 **暂停 / 恢复** 按钮。暂停会阻止后续调度；已经在跑的卡会跑完，恢复后在下一个 tick 重新参与调度。
 
-面板会按角色显示：当前上限、正在跑的 worker 数、等待名额的卡数。
+面板会按角色显示：当前上限、正在跑的 worker 数、等待名额的卡数。对正在跑的卡，
+面板会显示 worker Session（可直接打开该会话）、开始时间，以及长时间无输出时的
+heartbeat 告警；卡住的任务会在 `cardTimeoutMs`（默认 15 分钟）到点时被 abort 并判失败。
 
 ## 设多少只蜂合适？
 
@@ -125,6 +127,9 @@
 | `discoverRoots` | `[]` | 自动发现的扫描根目录；空 = 使用 `repos` 的父目录 |
 | `intervalMs` / `idleBackoffMs` | `30000` / `120000` | 多久找一次活 / 仓库没活时等多久 |
 | `maxConcurrentRepos` | `2` | 同时工作的仓库数 |
+| `cardTimeoutMs` | `900000` | 每张卡的硬超时：到点 abort worker、判失败并释放租约 |
+| `heartbeatWarnMs` / `heartbeatIntervalMs` | `300000` / `30000` | 运行中的 worker 多久无输出标记 heartbeat 告警 / 检查间隔 |
+| `leaseCheckMs` | `1000` | 运行中租约过期检查间隔；过期立即 abort 并判失败 |
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | 每角色 worker 数的初始值/兜底值 |
 | `defaultRoleConcurrency` | `5` | 未在 `roleConcurrency` 中列出的角色的兜底值 |
 | `paused` | `[]` | 启动即暂停的仓库（绝对路径） |

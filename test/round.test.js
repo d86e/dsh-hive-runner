@@ -716,3 +716,118 @@ test('an in-progress card records the worker Session as soon as the activation s
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+// ── timeout, lease expiry and heartbeat ────────────────────────────────────
+
+const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForActive(runner, repo, attempts = 200) {
+  for (let index = 0; index < attempts; index += 1) {
+    await waitMs(2);
+    const runs = runner.activeRuns(repo);
+    if (runs.length > 0 && runs[0].sessionId !== null) return runs[0];
+  }
+  return null;
+}
+
+test('a card exceeding cardTimeoutMs is aborted, failed, released and recorded', async () => {
+  const repo = tempRunRepo();
+  const scoped = { ...card('c1'), scope: ['src/a.ts'] };
+  try {
+    const { commands, calls } = makeCommands({ shown: scoped });
+    const { ctx, disposed } = makeCtx({ startResult: () => new Promise(() => {}) });
+    const runner = makeRunner({ ctx, config: { ...baseConfig(), cardTimeoutMs: 20 }, commands });
+
+    const result = await runner.runCard({ repo, card: scoped, parent: { id: 'parent-1' } });
+
+    assert.equal(result.state, 'failed');
+    assert.match(result.reason, /card timeout after 20ms/);
+    assert.ok(calls.some(([name, id]) => name === 'fail' && id === 'c1'));
+    assert.ok(calls.some(([name]) => name === 'release'));
+    assert.equal(runner.activeRuns(repo).length, 0);
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.status, 'failed');
+    assert.match(stored.output, /timeout/);
+    assert.ok(disposed() >= 1);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('an expired claim lease aborts the in-flight worker and fails the card', async () => {
+  const repo = tempRunRepo();
+  const scoped = { ...card('c1'), scope: ['src/a.ts'] };
+  try {
+    let clock = Date.now();
+    const { commands, calls } = makeCommands({ shown: scoped });
+    const { ctx } = makeCtx({ startResult: () => new Promise(() => {}) });
+    const runner = makeRunner({
+      ctx,
+      config: {
+        ...baseConfig(),
+        ttl: '1s',
+        cardTimeoutMs: 60_000,
+        leaseCheckMs: 5,
+        heartbeatIntervalMs: 60_000,
+      },
+      now: () => clock,
+      commands,
+    });
+
+    const running = runner.runCard({ repo, card: scoped, parent: { id: 'parent-1' } });
+    const active = await waitForActive(runner, repo);
+    assert.ok(active !== null, 'worker should be running');
+    clock += 5_000;
+
+    const result = await running;
+    assert.equal(result.state, 'failed');
+    assert.match(result.reason, /claim lease expired/);
+    assert.ok(calls.some(([name, id]) => name === 'fail' && id === 'c1'));
+    assert.ok(calls.some(([name]) => name === 'release'));
+    assert.equal(runner.activeRuns(repo).length, 0);
+    assert.equal(readRun(repo, 'c1').status, 'failed');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a running worker with no output for heartbeatWarnMs is marked heartbeat=warn', async () => {
+  const { commands } = makeCommands();
+  commands.head = async () => BEFORE; // HEAD never moves: no observable output
+  const controller = new AbortController();
+  const { ctx } = makeCtx({
+    startResult: (request) => new Promise((resolve) => {
+      request.signal?.addEventListener('abort', () => resolve({ stopReason: 'aborted' }), { once: true });
+    }),
+  });
+  const runner = makeRunner({
+    ctx,
+    config: {
+      ...baseConfig(),
+      cardTimeoutMs: 60_000,
+      heartbeatWarnMs: 20,
+      heartbeatIntervalMs: 5,
+    },
+    commands,
+  });
+
+  const running = runner.runCard({
+    repo: REPO,
+    card: card('c1'),
+    parent: { id: 'parent-1' },
+    signal: controller.signal,
+  });
+  const active = await waitForActive(runner, REPO);
+  assert.ok(active !== null);
+  assert.equal(active.sessionId, 'child-1', 'status exposes the worker sessionId early');
+  assert.equal(typeof active.startedAt, 'string');
+  assert.equal(active.heartbeat, 'ok');
+
+  await waitMs(60);
+  const warned = runner.activeRuns(REPO)[0];
+  assert.equal(warned.heartbeat, 'warn', 'no-output worker is marked in status');
+  assert.equal(warned.sessionId, 'child-1');
+
+  controller.abort();
+  await running;
+  assert.equal(runner.activeRuns(REPO).length, 0);
+});

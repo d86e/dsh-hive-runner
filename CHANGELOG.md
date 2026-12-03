@@ -11,10 +11,27 @@ iterations of the plugin before this repository was published.
 
 ### Fixed
 
-- The running last-run record is now refreshed as soon as the worker activation is
+- Every card now has a hard wall-clock timeout (`cardTimeoutMs`, default 15 min).
+  At the deadline the worker is aborted, the card is recorded failed, and its
+  leases are released, so a stuck worker can no longer stay "running" forever.
+- While a card is in flight its claim lease is checked every `leaseCheckMs`
+  (default 1 s); an expired claim immediately aborts the worker, fails the card
+  and releases the leases.
+- The running last-run record is refreshed as soon as the worker activation is
   accepted: it carries `sessionId`/`agentName` while the card is still in progress,
   not only after the terminal write. Panels can therefore open the worker chat for a
   card that is currently running instead of waiting for done/failed.
+- Status exposes the live `workers` of each repository with `cardId`, `sessionId`,
+  `agentName`, `startedAt`, `lastOutputAt`, `heartbeat`, `claimDeadline` and
+  `timeoutAt`, so the panel can jump to the worker session and show a stuck card.
+- Heartbeat: while a worker runs, the repository HEAD is used as the observable
+  output signal. No movement for `heartbeatWarnMs` (default 5 min) marks the
+  worker `heartbeat: "warn"` in status and the last-run record and logs a warning.
+
+### Added
+
+- Config keys `cardTimeoutMs`, `heartbeatWarnMs`, `heartbeatIntervalMs` and
+  `leaseCheckMs` (all defaulted; see `cordis.patch.yml`).
 
 ## [0.6.4] - 2026-12-04
 

@@ -48,6 +48,11 @@ export function apply(ctx, config = {}) {
     config: resolved,
     commands,
     limitFor: (repo, role) => limits.limitFor(repo, role),
+    log: (level, ...args) => {
+      const write = console[level];
+      if (typeof write === 'function') write.call(console, '[hive-runner]', ...args);
+      else console.warn('[hive-runner]', ...args);
+    },
   });
 
   const supervisor = new HiveSupervisor({
@@ -70,6 +75,7 @@ export function apply(ctx, config = {}) {
     listReady: runner.listReady,
     runCard: runner.runCard,
     preflight: runner.preflight,
+    activeRuns: (repo) => runner.activeRuns(repo),
     readMode: (repo) => commands.mode(repo),
     logger: console,
     debug: resolved.debug,

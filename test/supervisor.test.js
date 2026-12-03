@@ -498,3 +498,21 @@ test('an HIVE_AGENT hook warning is reported as environmentError without pausing
   assert.match(status.lastError, /lease enforcement skipped/);
   assert.equal(h.runCards.length, 0);
 });
+test('status exposes the live workers with sessionId and start time', async () => {
+  const workers = [{
+    cardId: 'readme-89ab',
+    role: 'coder',
+    agent: 'dsh',
+    sessionId: 'session-123',
+    agentName: 'agent-1',
+    startedAt: '2026-12-04T00:00:00.000Z',
+    lastOutputAt: '2026-12-04T00:05:00.000Z',
+    heartbeat: 'warn',
+    claimDeadline: '2026-12-04T00:05:00.000Z',
+    timeoutAt: '2026-12-04T00:15:00.000Z',
+  }];
+  const h = harness({ activeRuns: () => workers });
+  await h.supervisor.tick();
+  const status = h.status();
+  assert.deepEqual(status.workers, workers);
+});

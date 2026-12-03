@@ -145,7 +145,10 @@ Runner tab. Pause stops new work from being scheduled; cards that are already ru
 finish, and resume makes the repository eligible again on the next tick.
 
 The panel also shows, per role, the configured limit, how many workers are live right now,
-and how many cards are waiting for a slot.
+and how many cards are waiting for a slot. For a running card it exposes the worker
+Session (so you can open that conversation), the start time and a heartbeat warning when
+the worker has produced no commit/output for a while; stuck cards are aborted and failed
+at `cardTimeoutMs` (default 15 minutes).
 
 ## How many bees should I set?
 
@@ -175,6 +178,9 @@ accepted as plugin `config`. User-facing keys:
 | `discoverRoots` | `[]` | Roots to scan when auto-discovering; empty = parents of `repos` |
 | `intervalMs` / `idleBackoffMs` | `30000` / `120000` | How often to look for work / how long to wait when a repository is empty |
 | `maxConcurrentRepos` | `2` | How many repositories may work at the same time |
+| `cardTimeoutMs` | `900000` | Hard limit per card: abort the worker, fail the card and release its leases at the deadline |
+| `heartbeatWarnMs` / `heartbeatIntervalMs` | `300000` / `30000` | Mark a running worker as heartbeat-warn after this long without output / how often to check |
+| `leaseCheckMs` | `1000` | How often an in-flight claim lease is checked; expiry aborts the worker and fails the card |
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | Initial/fallback per-role worker limits |
 | `defaultRoleConcurrency` | `5` | Fallback for roles not listed in `roleConcurrency` |
 | `paused` | `[]` | Repositories paused at startup (absolute paths) |

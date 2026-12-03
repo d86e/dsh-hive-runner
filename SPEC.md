@@ -75,6 +75,20 @@ wrong method -> `405` (`hive/method-not-allowed`).
         "coder": { "limit": 5, "live": 5, "queued": 3 },
         "tester": { "limit": 5, "live": 0, "queued": 0 }
       },
+      "workers": [
+        {
+          "cardId": "readme-89ab",
+          "role": "coder",
+          "agent": "dsh",
+          "sessionId": "session-id",
+          "agentName": "agent-1",
+          "startedAt": "2026-12-04T00:00:03.000Z",
+          "lastOutputAt": "2026-12-04T00:02:00.000Z",
+          "heartbeat": "ok",
+          "claimDeadline": "2026-12-04T00:05:03.000Z",
+          "timeoutAt": "2026-12-04T00:15:03.000Z"
+        }
+      ],
       "limitsError": null,
       "environmentError": null,
       "mode": null,
@@ -91,6 +105,10 @@ wrong method -> `405` (`hive/method-not-allowed`).
   immediately.
 - `roles[role].queued` — fetched cards waiting for a slot; they do not count as live.
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or last drain.
+- `workers` — the cards currently running in this repository, each with
+  `cardId`, `role`, `agent`, `sessionId`, `agentName`, `startedAt`, `lastOutputAt`,
+  `heartbeat` (`ok` | `warn`), `claimDeadline` and `timeoutAt`; the panel uses the
+  Session id to open the worker chat.
 - `state` — `idle` | `running` | `backoff` | `paused`.
 
 ### 3.2 `POST ?op=pause` / `POST ?op=resume`
@@ -211,7 +229,17 @@ Per card:
    the activation is accepted, so a card that is still in progress already exposes
    its worker Session and name. The file is overwritten per attempt, so only the
    most recent run is kept; read failures and write failures are ignored by the
-   round and never change the card verdict.
+   round and never change the card verdict. While the worker runs, the record also
+   carries `heartbeat` (`ok`/`warn`) and `lastOutputAt`, advanced when the
+   repository HEAD moves.
+7. Every card has a hard wall-clock limit `cardTimeoutMs` (default 15 min). At the
+   deadline the worker signal is aborted, the card is recorded failed with a timeout
+   reason, and the scope leases are released. While the worker is in flight the claim
+   lease is checked every `leaseCheckMs` (default 1 s); an expired claim aborts the
+   worker, records the card failed with a lease-expiry reason and releases the leases
+   immediately. A running worker whose HEAD has not moved for `heartbeatWarnMs`
+   (default 5 min) is marked `heartbeat: "warn"` in status and the run record;
+   heartbeat polling uses `heartbeatIntervalMs` (default 30 s).
 
 The supervisor reads the Hive mode every round: in freeze mode only fix cards are
 dispatched, other ready cards stay on the board and are reported through `mode`,

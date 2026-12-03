@@ -61,6 +61,20 @@ Response:
         "coder": { "limit": 5, "live": 5, "queued": 3 },
         "tester": { "limit": 5, "live": 0, "queued": 0 }
       },
+      "workers": [
+        {
+          "cardId": "readme-89ab",
+          "role": "coder",
+          "agent": "dsh",
+          "sessionId": "session-id",
+          "agentName": "agent-1",
+          "startedAt": "2026-12-04T00:00:03.000Z",
+          "lastOutputAt": "2026-12-04T00:02:00.000Z",
+          "heartbeat": "ok",
+          "claimDeadline": "2026-12-04T00:05:03.000Z",
+          "timeoutAt": "2026-12-04T00:15:03.000Z"
+        }
+      ],
       "limitsError": null
     }
   ]
@@ -75,7 +89,17 @@ Response:
   against `live`).
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or
   last drain.
+- `workers` — live workers in this repository: `cardId`, `role`, `agent`,
+  `sessionId`, `agentName`, `startedAt`, `lastOutputAt`, `heartbeat`
+  (`ok`/`warn`), `claimDeadline`, `timeoutAt`. The Session id is written into the
+  `.hive/runs/<cardId>.json` record as soon as the activation is accepted.
 - `state` — `idle` | `running` | `backoff` | `paused`.
+
+Every card has a hard `cardTimeoutMs` deadline (default 15 min); when it expires
+or the in-flight claim lease (checked every `leaseCheckMs`) expires, the worker is
+aborted, the card is recorded failed and its leases are released. While a worker
+runs, the repository HEAD is polled as the output signal; no movement for
+`heartbeatWarnMs` marks `heartbeat: "warn"` in status/run record.
 
 ### `POST ?op=pause` / `POST ?op=resume`
 
