@@ -70,6 +70,10 @@ without editing code or claiming cards.
 - Existing configurations keep working: every new key is defaulted, and
   `notifyQueen: false` leaves delivery in the pending list.
 
+### Published
+
+- npm: `dsh-hive-runner@0.7.0` on 2026-12-04.
+
 ## [0.6.7] - 2026-12-04
 
 ### Fixed
