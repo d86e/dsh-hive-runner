@@ -236,7 +236,7 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
 <details>
 <summary>手工改 profile（效果相同，仅在 CLI 不可用时使用）</summary>
 
-在 DSH Desktop 退出时，把 `"dsh-hive-panel": ">=0.2.3"` 与 `"dsh-hive-runner": "^0.8.0"`
+在 DSH Desktop 退出时，把 `"dsh-hive-panel": ">=0.2.3"` 与 `"dsh-hive-runner": "^1.0.0"`
 加进 profile 的 `dependencies`、把两个包名加进 `dsh.profile.bundles`，然后
 `cd ~/.dsh/profiles/desktop && pnpm install`。
 

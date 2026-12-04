@@ -7,6 +7,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.0] - 2026-12-04
+
+### Stable
+
+- The host-plugin surface is frozen for the 1.x line: the Hive tools (`hive_run_round`,
+  `hive_tasks` with `add/edit/split/supersede/claim/done/fail/retry/rm`, `hive_board`,
+  `hive_supervisor_status`), `hive_intervene`, the same-origin status / pause / resume /
+  limits route and its JSON shapes, the `hiveSupervisor` service, and every config key
+  (`repos`, `autoDiscover`, `discoverRoots`, `intervalMs`, `idleBackoffMs`,
+  `maxConcurrentRepos`, `roleConcurrency`, `defaultRoleConcurrency`, `paused`,
+  `agent`, `ttl`, `provider`, `parentSession`, `cwd`, `tasksBin`, `hiveBin`,
+  `gitBin`, the timeouts and `debug`) keep their names and semantics during 1.x; new
+  config keys and snapshot fields may be added, removals wait for a future major.
+- The on-disk contracts stay stable: `<repo>/.hive/limits.json`, the `.hive/runs/`
+  last-run records and the events written through hive-tasks.
+
+### Compatibility
+
+- DSH 0.2.2-rc.5, Node >=22, peer `@deepseek-ai/dsh-tools`. Upgrading from 0.8.x needs
+  no config or repository change; persisted limits and run records are read as before, and
+  the four 0.8 tools keep their names, arguments and JSON output.
+
 ## [0.8.0] - 2026-12-04
 
 ### Added
