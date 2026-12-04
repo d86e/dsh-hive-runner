@@ -29,6 +29,10 @@ iterations of the plugin before this repository was published.
   no config or repository change; persisted limits and run records are read as before, and
   the four 0.8 tools keep their names, arguments and JSON output.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.0` on 2026-12-04.
+
 ## [0.8.0] - 2026-12-04
 
 ### Added
