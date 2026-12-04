@@ -88,6 +88,17 @@ test('release requires an overall gate that is all green', () => {
   assert.equal(failing.releaseReady, false);
 });
 
+test('draft cards never gate progress', () => {
+  const phase = gatePhase([
+    card('a', { state: 'done' }),
+    { ...card('draft-1'), draft: true },
+    card('group-1', { tags: [GATE_GROUP_TAG] }),
+  ]);
+  assert.equal(phase.phase, 'group', 'a draft does not keep the base phase open');
+  assert.equal(phase.base.total, 1);
+  assert.equal(phase.base.outstanding, 0);
+});
+
 test('an unknown board read never dispatches a gate card', () => {
   assert.equal(gateAllows(card('a'), 'unknown'), true);
   assert.equal(gateAllows(card('group-1', { tags: [GATE_GROUP_TAG] }), 'unknown'), false);

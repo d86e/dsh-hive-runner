@@ -348,7 +348,9 @@ releaseReady, reason }` with `phase in base|group|overall|released|no-overall|un
 `releaseReady` requires at least one `gate:overall` card and every gate green;
 `no-overall` means the repository does not declare a release gate and cannot be released.
 The supervisor stores the latest phase on the repository entry (status `gate`) and filters
-both the resident round and `hive_run_round` through it. When the full board cannot be read
+both the resident round and `hive_run_round` through it. Draft cards (`draft: true`, a
+hive-tasks 1.8 flag, not a state) are excluded from the phase: a parked idea never blocks
+a gate. When the full board cannot be read
 (`unknown`) only non-gate cards dispatch; gate cards wait.
 
 ## 8.8 Queen interventions
