@@ -76,6 +76,21 @@ test('the queen coordination pipeline is wired in the plugin entry', () => {
   assert.match(source, /ctx\.effect\(\(\) => \{\s*supervisor\.start\(\);\s*patrol\.start\(\);/);
 });
 
+test('the queen can evolve the task tree and abort a live worker', () => {
+  const source = read('index.js');
+  for (const action of ["'edit'", "'split'", "'supersede'"]) {
+    assert.match(source, new RegExp('action === ' + action), 'hive_tasks missing ' + action);
+  }
+  assert.match(source, /runner\.abortCard\(repo, cardId, args\.reason\)/);
+  const commands = read('lib/commands.js');
+  for (const verb of ['edit', 'split', 'supersede']) {
+    assert.match(commands, new RegExp("case '" + verb + "'"), 'missing command builder ' + verb);
+  }
+  const round = read('lib/round.js');
+  assert.match(round, /function abortCard\(repo, cardId, reason/);
+  assert.match(round, /aborted on request: ' \+ queenAbort/);
+});
+
 test('cordis.patch.yml documents the finite defaults for repos, interval, paused and role limits', () => {
   const patch = read('cordis.patch.yml');
   for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:', 'roleConcurrency:', 'defaultRoleConcurrency:', 'capacityRetryMs:', 'patrolMs:', 'notifyQueen:', 'anomalyDebounceMs:', 'anomalyMax:', 'rolesBin:', 'archReviewGraceMs:']) {

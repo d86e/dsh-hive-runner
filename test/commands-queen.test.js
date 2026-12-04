@@ -106,6 +106,85 @@ test('reopen/retry/rm are allowlisted and never force', () => {
   assert.throws(() => buildCommand('remove', { id: '../x' }), /must match/);
 });
 
+test('edit builds the hive-tasks 1.9 partial update flags', () => {
+  const command = buildCommand('edit', {
+    id: 'a-1',
+    title: 'corrected title',
+    role: 'coder',
+    priority: 3,
+    acceptance: 'npm test -- a',
+    scopeAdd: ['src/a.ts'],
+    scopeRemove: ['old.ts'],
+    afterSet: ['b-1'],
+    tagMutations: ['+fix', '-obsolete'],
+    superseded: true,
+    reason: 'replaced by b-1',
+  });
+  assert.equal(
+    command,
+    "hive-tasks edit 'a-1' --json --title 'corrected title' --role 'coder' --scope-add 'src/a.ts' "
+    + "--scope-remove 'old.ts' --after-set 'b-1' --priority 3 --acceptance 'npm test -- a' "
+    + "--tag '+fix' --tag '-obsolete' --superseded --reason 'replaced by b-1'",
+  );
+  assert.equal(buildCommand('edit', { id: 'a-1', afterSet: [] }), "hive-tasks edit 'a-1' --json --after-set ''");
+  assert.equal(buildCommand('edit', { id: 'a-1', superseded: false }), "hive-tasks edit 'a-1' --json --no-superseded");
+  assert.throws(() => buildCommand('edit', { id: 'a-1' }), /at least one field/);
+  assert.throws(() => buildCommand('edit', { id: 'a-1', priority: 1.5 }), /integer/);
+  assert.throws(() => buildCommand('edit', { id: 'a-1', tagMutations: ['fix'] }), /\+tag or -tag/);
+  assert.throws(() => buildCommand('edit', { id: 'a-1', afterSet: ['../x'] }), /must match/);
+});
+
+test('split sends at least two entries as one inline JSON argument', () => {
+  const cards = [
+    { title: 'one', acceptance: 'npm test -- one', scope: ['src/one.ts'] },
+    { title: 'two', acceptance: 'npm test -- two', after: ['a-1'] },
+  ];
+  const command = buildCommand('split', { id: 'a-1', cards, reason: 'too coarse' });
+  const prefix = "hive-tasks split 'a-1' --into '";
+  const suffix = "' --json --reason 'too coarse'";
+  assert.ok(command.startsWith(prefix));
+  assert.ok(command.endsWith(suffix));
+  // The task JSON has no single quotes, so quote() only wraps it: decode directly.
+  assert.deepEqual(JSON.parse(command.slice(prefix.length, command.length - suffix.length)), cards);
+  assert.throws(() => buildCommand('split', { id: 'a-1', cards: [{ title: 'only', acceptance: 'true' }] }), /at least two/);
+  assert.throws(() => buildCommand('split', { id: 'a-1', cards: [null, null] }), /must be an object/);
+  assert.throws(
+    () => buildCommand('split', { id: 'a-1', cards: [{ title: 'a', priority: 1 }, { title: 'b' }] }),
+    /not supported by hive-tasks 1.9/,
+  );
+});
+
+test('supersede requires a reason and forwards replaced-by', () => {
+  assert.equal(
+    buildCommand('supersede', { id: 'a-1', reason: 'goal changed' }),
+    "hive-tasks supersede 'a-1' --json --reason 'goal changed'",
+  );
+  assert.equal(
+    buildCommand('supersede', { id: 'a-1', reason: 'goal changed', replacedBy: 'b-1' }),
+    "hive-tasks supersede 'a-1' --json --reason 'goal changed' --replaced-by 'b-1'",
+  );
+  assert.throws(() => buildCommand('supersede', { id: 'a-1' }), /must be a string/);
+});
+
+test('the command layer runs edit/split/supersede and parses the results', async () => {
+  const card = { id: 'a-1', title: 'x', state: 'pending' };
+  const { commands, requests } = commandsWith({ stdout: JSON.stringify(card) });
+  assert.deepEqual(await commands.edit('/repo', 'a-1', { title: 'x' }), card);
+  assert.match(requests[0].command, /^hive-tasks edit 'a-1' --json --title 'x'$/);
+  assert.deepEqual(
+    await commands.split('/repo', 'a-1', [{ title: 'x', acceptance: 'true' }, { title: 'y', acceptance: 'true' }], { reason: 'r' }),
+    card,
+  );
+  assert.match(requests[1].command, /^hive-tasks split 'a-1' --into '/);
+  assert.deepEqual(await commands.supersede('/repo', 'a-1', { reason: 'r', replacedBy: 'b-1' }), card);
+  assert.match(requests[2].command, /^hive-tasks supersede 'a-1' --json --reason 'r' --replaced-by 'b-1'$/);
+  const splitResult = { task: { id: 'a-1', superseded: true }, cards: [{ id: 'b-1' }, { id: 'c-1' }] };
+  const splitStub = commandsWith({ stdout: JSON.stringify(splitResult) });
+  assert.deepEqual(
+    await splitStub.commands.split('/repo', 'a-1', [{ title: 'x', acceptance: 'true' }, { title: 'y', acceptance: 'true' }], {}),
+    splitResult,
+  );
+});
 test('lesson add, roles list/add/rm build the umbrella commands', () => {
   assert.equal(
     buildCommand('lessonAdd', { text: 'keep the parser pure', scope: 'src/*.ts', evidence: 'sha-1', status: 'confirmed' }, { hive: 'hive' }),

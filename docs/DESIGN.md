@@ -222,7 +222,7 @@ consuming the failure budget.
 | `lib/events.js` | `.hive/events.jsonl` append/read plus the `arch_review`, `queen_intervention` and `queen_escalation` event contracts |
 | `lib/limits.js` | `<repo>/.hive/limits.json` read/write/hot-reload and precedence helpers |
 | `lib/config.js` | Config defaults/validation (`patrolMs`, `notifyQueen`, `anomaly*`, `rolesBin`), role map parsing, effective-limit helpers |
-| `lib/commands.js` | Allowlisted `hive-tasks` / `hive` / `git` / acceptance commands with shell quoting; queen verbs list/add/reopen/retry/rm/lesson/roles |
+| `lib/commands.js` | Allowlisted `hive-tasks` / `hive` / `git` / acceptance commands with shell quoting; queen verbs list/add/edit/split/supersede/reopen/retry/rm/lesson/roles |
 | `lib/shell.js` | `ctx.shell.resolve/execute` adapter (sandbox policy per call) |
 | `lib/discover.js` | `refs/hive/v1` repository discovery |
 | `lib/http.js` | `/api/hive-runner` Fetch route (status/pending/ack/pause/resume/limits/queen) |

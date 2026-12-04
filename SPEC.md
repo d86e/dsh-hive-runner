@@ -1,6 +1,6 @@
 # dsh-hive-runner — protocol specification
 
-Status: 0.7.0, verified against DSH 0.2.2-rc.5.
+Status: 0.8.0, verified against DSH 0.2.2-rc.5.
 
 This document is normative for the host contract of the plugin. It is written for
 maintainers: user documentation is [README.md](README.md) and
@@ -207,7 +207,7 @@ repository unless it is that default.
 | `hive_tasks_ready` | `repo`, `role`, `limit` | Ready tasks, best first |
 | `hive_board` | `repo` | Presence board |
 | `hive_supervisor_status` | - | Same data as `GET ?op=status` (including `pendingAnomalies`) |
-| `hive_tasks` | `action` = `list`/`show`/`add`/`reopen`/`retry`/`rm` + task fields | Tasks with a `lastRun` summary (output tail, heartbeat, overlaps); add/reopen/retry/rm return the changed task |
+| `hive_tasks` | `action` = `list`/`show`/`add`/`edit`/`split`/`supersede`/`reopen`/`retry`/`rm` + task fields | Tasks with a `lastRun` summary (output tail, heartbeat, overlaps); add/edit/split/supersede/reopen/retry return the changed task(s) |
 | `hive_arch_review` | `repo`, `card`, `verdict: pass\|reject`, `findings[]`, `summary` | Appends an `arch_review` event; the task must be `done`; a `reject` needs at least one actionable finding |
 | `hive_events` | `repo`, `kind`, `task`, `limit` | Event-log tail, newest first |
 | `hive_lesson_add` | `repo`, `text`, `scope`, `evidence`, `status` | `hive lesson add` output |
@@ -215,7 +215,7 @@ repository unless it is that default.
 | `hive_roles` | `action` = `list`/`add`/`rm` + `name`, `adapter`, `model`, `prompt`, `description`, `force` | `hive roles` output |
 | `hive_supervisor_control` | `action` = `status`/`pause`/`resume`/`limits`, `repo`, `reason`, `roleLimits` | Supervisor/repository snapshot |
 | `hive_anomalies` | `action` = `list`/`ack`/`patrol`, `ids`, `all`, `limit` | Pending digest queue or one patrol result |
-| `hive_intervene` | `repo`, `action: reopen|split|reassign|pause|fail|guide|remove|rebuild|escalate`, `card`, `reason`, `cards[]`, `role`, `sessionId` | The intervention event, created tasks, intervention count and escalation flag |
+| `hive_intervene` | `repo`, `action: reopen|split|reassign|pause|abort|fail|guide|supersede|remove|rebuild|escalate`, `card`, `reason`, `cards[]`, `role`, `sessionId` | The intervention event, created tasks, intervention count and escalation flag |
 
 The queen's tools never claim or finish a task: `hive-tasks claim`/`done` stay with the
 supervisor. `hive tasks rm` is forwarded without `--force`, so a claimed task is refused
@@ -378,6 +378,41 @@ raises the error-severity `queen-escalation` anomaly (red flag for the human).
 The patrol also audits done tasks for a missing `arch_review` event: past
 `archReviewGraceMs` (default 10 minutes) the task becomes an `arch-review-missing`
 anomaly (warning + pending digest entry).
+
+## 8.9 Goal evolution and task lifecycle
+
+The queen treats the human conversation as the primary input and the task tree as a living
+structure. Autonomy: inside a confirmed goal she decides and acts on her own — splitting,
+editing task details, splitting/removing cards, ordering, pausing/resuming, retrying, arch
+reject, superseding — and reports what changed and why afterwards. Only four cases go to the
+human: the goal itself changed or is too ambiguous to judge scope; conflicting requirements
+with no self-consistent trade-off; irreversible/high-cost actions (release, repo-level data
+deletion, external publication); the same task handled three times without progress.
+
+Mechanical support (hive-tasks 1.9+):
+
+- `hive-tasks edit <id>` partial update of title/role/priority/acceptance/scope/after/tags/
+  superseded on a pending/failed task (claimed/done -> reopen first). The CLI exposes scope as
+  incremental `--scope-add`/`--scope-remove` and dependencies as `--after-set ID,ID`; the
+  runner tool accepts replace-style `scope`/`after` lists and translates them. Goal and draft
+  cannot be edited; acceptance cannot become empty. Appends `task_edit` with an object of
+  changed fields.
+- `hive-tasks split <id> --into '<json array>' [--reason R] [--json]` transactional: at least
+  two entries `{ title, role?, scope?, acceptance?, after? }` (acceptance falls back to the
+  parent's; priority/tags/role/scope inherit), validates everything, creates them and marks the
+  original superseded without changing its state (`replacedBy` = first child). Appends
+  `task_split { task, cards, kept, replacedBy? }`.
+- `hive-tasks supersede <id> --reason R [--replaced-by ID]` sets `superseded: true` +
+  `supersededReason` without changing the four-state state; allowed on claimed/running tasks
+  (finish it, never dispatch again). Appends `task_supersede`. Draft and superseded are
+  independent flags; neither is a state, neither is ever ready/claimable, and neither gates the
+  pipeline.
+- The runner's `hive_tasks` tool forwards edit/split/supersede; `hive_intervene` adds
+  `abort` (stop one live worker now; the card is recorded failed with the reason),
+  `supersede` and keeps `pause` for repository-level throttling. Impact analysis is the
+  queen's rule: running -> pause/abort/supersede; claimed-waiting -> edit/supersede;
+  done-but-overturned -> reopen or a correction card linked with `after`; vanished
+  dependency -> edit the dependents' `after`.
 
 ## 9. Security invariants
 

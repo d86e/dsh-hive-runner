@@ -346,32 +346,45 @@ export function apply(ctx, config = {}) {
   registerTextTool({
     name: 'hive_tasks',
     description:
-      'Manage Hive task cards without claiming them. action=list|show|add|reopen|retry|rm. '
-      + 'list/show return the card plus its last-run record (status, heartbeat, output tail, overlaps) for triage; '
-      + 'add creates a card (title required; acceptance required unless draft=true; scope, after, priority, tags, reviewOf optional); '
-      + 'reopen resets any card to pending with an attempt+1 and an optional reason; retry moves a failed card back to pending; '
-      + 'rm deletes a card (the CLI refuses a claimed card — reopen or wait for the claim to expire first). '
-      + 'The queen uses these for ordering, splitting and remediation; workers alone claim and finish cards.',
+      'Manage the Hive task tree without claiming tasks. action=list|show|add|edit|split|supersede|reopen|retry|rm. '
+      + 'list/show return the task plus its last-run record (status, heartbeat, output tail, overlaps) for triage; '
+      + 'add creates a task (title required; acceptance required unless draft=true; scope, after, priority, tags, reviewOf optional); '
+      + 'edit partially updates a pending/failed task — title, role, priority, acceptance, scope, after, tags and the superseded flag (goal and draft cannot be edited; hive-tasks 1.9 requires pending/failed) — the queen adjusts the tree as the goal evolves; '
+      + 'split atomically replaces a pending/failed task with at least two fine-grained tasks and marks the original superseded (replacedBy = first child); '
+      + 'supersede marks a task (including a claimed/running one) as superseded without changing its state and requires a reason; '
+      + 'reopen resets any task to pending with an attempt+1 and an optional reason; retry moves a failed task back to pending; '
+      + 'rm deletes a task (the CLI refuses a claimed task — reopen or wait for the claim to expire first). '
+      + 'The queen uses these for ordering, splitting, goal evolution and remediation; workers alone claim and finish tasks.',
     parameters: {
       repo: repoParameter,
       action: {
         type: 'string',
-        enum: ['list', 'show', 'add', 'reopen', 'retry', 'rm'],
-        description: 'What to do. list/show read; add/reopen/retry/rm change the board.',
+        enum: ['list', 'show', 'add', 'edit', 'split', 'supersede', 'reopen', 'retry', 'rm'],
+        description: 'What to do. list/show read; add/edit/split/supersede/reopen/retry/rm change the board.',
       },
-      id: { type: 'string', description: 'Card id (show/reopen/retry/rm).' },
+      id: { type: 'string', description: 'Task id (show/edit/split/supersede/reopen/retry/rm).' },
       state: { type: 'string', enum: ['pending', 'claimed', 'done', 'failed'], description: 'list: state filter.' },
-      role: { type: 'string', description: 'list/add: role filter or role of the new card.' },
-      title: { type: 'string', description: 'add: card title (required).' },
-      goal: { type: 'string', description: 'add: goal of the card.' },
-      scope: { type: 'array', items: { type: 'string' }, description: 'add: paths or resource keys the card may touch.' },
-      after: { type: 'array', items: { type: 'string' }, description: 'add: card ids that must be done first.' },
-      priority: { type: 'number', description: 'add: higher runs first (-1000..1000).' },
-      tags: { type: 'array', items: { type: 'string' }, description: 'add: tags, e.g. fix, review.' },
-      acceptance: { type: 'string', description: 'add: shell command/assertion that proves the card (required by the queen contract).' },
-      reviewOf: { type: 'string', description: 'add: the card id this card reviews.' },
-      draft: { type: 'boolean', description: 'add: create a draft card (no acceptance needed, never dispatched, not counted as ready).' },
-      reason: { type: 'string', description: 'reopen: why the card is being sent back.' },
+      role: { type: 'string', description: 'list/add/edit: role filter or new role for the task(s).' },
+      title: { type: 'string', description: 'add/edit: task title.' },
+      goal: { type: 'string', description: 'add: goal of the task (hive-tasks 1.9 edit cannot change it).' },
+      scope: { type: 'array', items: { type: 'string' }, description: 'add/edit: paths or resource keys (edit replaces the list; the runner translates it to scope add/remove).' },
+      after: { type: 'array', items: { type: 'string' }, description: 'add/edit: task ids that must be done first (edit replaces the list).' },
+      priority: { type: 'number', description: 'add/edit: higher runs first (-1000..1000).' },
+      tags: { type: 'array', items: { type: 'string' }, description: 'add: initial tags. edit: tags to add.' },
+      removeTags: { type: 'array', items: { type: 'string' }, description: 'edit: tags to remove.' },
+      clearScope: { type: 'boolean', description: 'edit: clear the scope list.' },
+      clearAfter: { type: 'boolean', description: 'edit: clear the dependency list.' },
+      acceptance: { type: 'string', description: 'add/edit: shell command/assertion that proves the task (required unless draft).' },
+      reviewOf: { type: 'string', description: 'add: the task id this task reviews.' },
+      draft: { type: 'boolean', description: 'add: create a draft (no acceptance needed, never dispatched). Not editable afterwards.' },
+      superseded: { type: 'boolean', description: 'edit: mark/unmark superseded (superseded tasks are never dispatched).' },
+      cards: {
+        type: 'array',
+        items: { type: 'object', additionalProperties: true, description: 'New task: { title, role?, scope?, acceptance?, after? }' },
+        description: 'split: at least two fine-grained replacement tasks; each inherits the parent scope/role/priority/tags/acceptance unless overridden.',
+      },
+      replacedBy: { type: 'string', description: 'supersede: the task id that replaces this one.' },
+      reason: { type: 'string', description: 'reopen/split/supersede: why the task changes (supersede requires it).' },
     },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
@@ -402,6 +415,58 @@ export function apply(ctx, config = {}) {
         }, options);
         return jsonText({ ok: true, card });
       }
+      if (action === 'edit') {
+        if (typeof args.id !== 'string') throw new Error('hive_tasks edit needs an id');
+        if (args.goal !== undefined && args.goal !== null && args.goal !== '') {
+          throw new Error('hive-tasks 1.9 edit cannot change goal; split or recreate the task instead');
+        }
+        if (args.draft === true || args.draft === false) {
+          throw new Error('hive-tasks 1.9 edit cannot change the draft flag; draft is set at creation');
+        }
+        const patch = {
+          title: args.title,
+          role: args.role,
+          priority: args.priority,
+          acceptance: args.acceptance,
+          superseded: args.superseded,
+          reason: args.reason,
+        };
+        // Scope is replace-style at the tool level: read the current card and
+        // translate into the CLI's incremental --scope-add/--scope-remove.
+        if (args.clearScope === true || Array.isArray(args.scope)) {
+          const current = await commands.show(repo, args.id, options);
+          if (current === null || current === undefined) throw new Error('no such task: ' + args.id);
+          const before = Array.isArray(current.scope) ? current.scope : [];
+          const desired = args.clearScope === true ? [] : args.scope;
+          patch.scopeAdd = desired.filter((path) => !before.includes(path));
+          patch.scopeRemove = before.filter((path) => !desired.includes(path));
+        }
+        if (args.clearAfter === true || Array.isArray(args.after)) {
+          patch.afterSet = args.clearAfter === true ? [] : args.after;
+        }
+        const addTags = Array.isArray(args.tags) ? args.tags.map((tag) => '+' + String(tag).trim()) : [];
+        const removeTags = Array.isArray(args.removeTags) ? args.removeTags.map((tag) => '-' + String(tag).trim()) : [];
+        if (addTags.length > 0 || removeTags.length > 0) patch.tagMutations = [...addTags, ...removeTags];
+        const card = await commands.edit(repo, args.id, patch, options);
+        return jsonText({ ok: true, card });
+      }
+      if (action === 'split') {
+        if (typeof args.id !== 'string') throw new Error('hive_tasks split needs an id');
+        if (!Array.isArray(args.cards) || args.cards.length < 2) {
+          throw new Error('hive_tasks split needs cards: at least two fine-grained card drafts');
+        }
+        return jsonText(await commands.split(repo, args.id, args.cards, { reason: args.reason, ...options }));
+      }
+      if (action === 'supersede') {
+        if (typeof args.id !== 'string') throw new Error('hive_tasks supersede needs an id');
+        if (typeof args.reason !== 'string' || args.reason.trim() === '') {
+          throw new Error('hive_tasks supersede needs a reason (the CLI requires it)');
+        }
+        return jsonText({
+          ok: true,
+          card: await commands.supersede(repo, args.id, { reason: args.reason, replacedBy: args.replacedBy }, options),
+        });
+      }
       if (action === 'reopen') {
         if (typeof args.id !== 'string') throw new Error('hive_tasks reopen needs an id');
         return jsonText({ ok: true, card: await commands.reopen(repo, args.id, { reason: args.reason }, options) });
@@ -414,7 +479,7 @@ export function apply(ctx, config = {}) {
         if (typeof args.id !== 'string') throw new Error('hive_tasks rm needs an id');
         return jsonText({ ok: true, deleted: args.id, output: await commands.remove(repo, args.id, options) });
       }
-      throw new Error('hive_tasks action must be one of list, show, add, reopen, retry, rm');
+      throw new Error('hive_tasks action must be one of list, show, add, edit, split, supersede, reopen, retry, rm');
     },
   });
 
@@ -597,9 +662,11 @@ export function apply(ctx, config = {}) {
     name: 'hive_intervene',
     description:
       'Act on a stuck card and record the decision as a queen_intervention event { card, action, reason }. '
-      + 'action=reopen|split|reassign|pause|fail|guide|remove|rebuild|escalate. '
+      + 'action=reopen|split|reassign|pause|abort|fail|guide|supersede|remove|rebuild|escalate. '
       + 'reopen writes the guidance into the card reason, which the next worker prompt carries verbatim — the main guidance channel. '
-      + 'split/reassign create fine-grained cards from `cards` (each needs title + acceptance) and reopen the original with the new ids. '
+      + 'split atomically replaces a pending/failed task with at least two fine-grained cards from `cards` and marks the original superseded; reassign creates cards for another role and reopens the original. '
+      + 'abort stops one live worker on request (the card is recorded failed with the reason); pause is the softer repository-level throttle. '
+      + 'supersede marks a card — including a claimed/running one — as superseded without changing its state, so it is never dispatched again. '
       + 'remove deletes a card whose content has no value, recording its title/state/scope in the event first — a deleted card never disappears silently. '
       + 'rebuild deletes and recreates a card whose title/scope/acceptance/dependencies were wrong; the new cards reference the old id in reason/after and the old id is recorded in the event. '
       + 'pause pauses dispatch for the repository (external dependency missing). fail only confirms a card a worker already failed (the queen never changes a card state). '
@@ -609,7 +676,7 @@ export function apply(ctx, config = {}) {
       repo: repoParameter,
       action: {
         type: 'string',
-        enum: ['reopen', 'split', 'reassign', 'pause', 'fail', 'guide', 'remove', 'rebuild', 'escalate'],
+        enum: ['reopen', 'split', 'reassign', 'pause', 'abort', 'fail', 'guide', 'supersede', 'remove', 'rebuild', 'escalate'],
         description: 'What the queen decides to do.',
       },
       card: { type: 'string', description: 'The stuck card id.' },
@@ -639,7 +706,19 @@ export function apply(ctx, config = {}) {
       let removed = null;
       if (action === 'reopen') {
         await commands.reopen(repo, cardId, { reason: args.reason }, options);
-      } else if (action === 'split' || action === 'reassign' || action === 'rebuild') {
+      } else if (action === 'split') {
+        if (!Array.isArray(args.cards) || args.cards.length === 0) {
+          throw new Error('split needs at least two fine-grained cards: [{ title, acceptance, ... }, ...]');
+        }
+        const split = await commands.split(repo, cardId, args.cards, { reason: args.reason, ...options });
+        const created = Array.isArray(split?.cards) ? split.cards : [];
+        for (const entry of created) {
+          const id = entry !== null && typeof entry === 'object' && typeof entry.id === 'string'
+            ? entry.id
+            : (typeof entry === 'string' ? entry : null);
+          if (id !== null) newCards.push(id);
+        }
+      } else if (action === 'reassign' || action === 'rebuild') {
         if (action === 'rebuild' && (rebuildCounts(eventsBefore).get(cardId) ?? 0) >= REBUILD_LIMIT) {
           throw new Error('card ' + cardId + ' was already rebuilt ' + String(REBUILD_LIMIT) + ' times; escalate it to a human decision instead');
         }
@@ -675,6 +754,13 @@ export function apply(ctx, config = {}) {
         const key = normalizeRepoKey(repo);
         if (!supervisor.hasRepo(key)) throw new Error('unknown repository ' + JSON.stringify(key));
         supervisor.pause(key, args.reason);
+      } else if (action === 'abort') {
+        const result = runner.abortCard(repo, cardId, args.reason);
+        if (result.aborted !== true) {
+          throw new Error('no live worker for card ' + cardId + ' (it may already have finished; use reopen/supersede)');
+        }
+      } else if (action === 'supersede') {
+        await commands.supersede(repo, cardId, { reason: args.reason }, options);
       } else if (action === 'fail') {
         if (card.state !== 'failed') {
           throw new Error(
@@ -691,7 +777,7 @@ export function apply(ctx, config = {}) {
           throw new Error('cannot deliver guidance: ' + String(delivery.reason ?? 'unknown'));
         }
       } else if (action !== 'escalate') {
-        throw new Error('hive_intervene action must be reopen, split, reassign, pause, fail, guide, remove, rebuild or escalate');
+        throw new Error('hive_intervene action must be reopen, split, reassign, pause, abort, fail, guide, supersede, remove, rebuild or escalate');
       }
       const event = appendIntervention(repo, {
         card: cardId,

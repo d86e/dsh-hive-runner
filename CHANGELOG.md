@@ -7,6 +7,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.8.0] - 2026-12-04
+
+### Added
+
+- **Task-tree lifecycle tools.** `hive_tasks` gains `edit` (partial update of
+  title/role/priority/acceptance/scope/after/tags/superseded on a pending or failed task;
+  goal and draft are not editable), `split` (at least two fine-grained tasks atomically
+  replace one, original superseded without a state change, replacedBy = first child) and
+  `supersede` (reason required; mark without changing the four-state state, allowed on a
+  claimed/running task). Backed by hive-tasks 1.9 `edit`/`split`/`supersede`; events
+  `task_edit`, `task_split` and `task_supersede` are written by hive-tasks.
+- **Abort a live worker.** `runner.abortCard()` + `hive_intervene action=abort` stop one
+  card worker on request; that card is recorded `failed` with the queen's reason instead of
+  turning the round into an error. `pause` remains the repository-level throttle and
+  `supersede` the "let it finish but never dispatch again" path.
+- **Goal evolution and autonomy** documented in README (en/zh) and SPEC §8.9: classify every
+  human message as a goal change before acting, state the interpretation, adjust the tree
+  live, evaluate the impact on running/claimed/done cards, record events and report
+  what/why/affected. Inside a confirmed goal the queen decides autonomously (splitting,
+  editing, ordering, pausing, retrying, arch reject, superseding); only a changed/ambiguous
+  goal, conflicting requirements, irreversible/high-cost actions, or three failed
+  interventions on one task go to the human.
+- Superseded cards are excluded from gate phases exactly like drafts.
+
+### Changed
+
+- `hive_intervene split` now uses the native atomic split (the original is superseded, not
+  reopened); `reassign`/`rebuild` keep their create-and-reopen/remove semantics.
+
 ## [Unreleased]
 
 ### Documentation

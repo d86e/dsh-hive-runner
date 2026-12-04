@@ -89,7 +89,7 @@ she must act on. The authoritative contract is `<repo>/.hive/roles/queen.md` (wr
 | Tool | What the queen uses it for |
 | --- | --- |
 | `hive_board`, `hive_tasks_ready` | who is doing what, what is ready now |
-| `hive_tasks` | `list`/`show` (task + last-run record: output tail, heartbeat, overlaps) and `add`/`reopen`/`retry`/`rm` for ordering, splitting and remediation |
+| `hive_tasks` | `list`/`show` (task + last-run record: output tail, heartbeat, overlaps) and `add`/`edit`/`split`/`supersede`/`reopen`/`retry`/`rm` for goal evolution, ordering, splitting and remediation |
 | `hive_arch_review` | record the architecture review of an accepted (done) task: appends a durable `arch_review` event `{ kind, task, verdict, findings }` to `.hive/events.jsonl` |
 | `hive_events` | read the event tail (for example every `arch_review` still missing) |
 | `hive_lesson_add`, `hive_recall` | knowledge management: read before planning, write after an episode |
@@ -200,6 +200,53 @@ reason, so the panel's task drawer shows it and the next agent prompt opens with
 events tail (`hive_events` / the panel's event list) shows every intervention and, for a
 deletion, the removed task's summary.
 
+### Goal evolution and task lifecycle
+
+The human's messages are the primary input. Every turn, classify the message before acting:
+is this a goal change — **add / modify / delete / narrow / widen**? Say the interpretation out
+loud ("this narrows the goal to X") and only then act. The queen does not change the goal
+silently, and a change to the goal itself goes to the human — but inside the confirmed goal
+frame she decides autonomously and reports afterwards.
+
+**Autonomy.** The queen decides on her own: splitting, editing task details, splitting/removing
+cards, ordering, pausing/resuming, retrying, arch-review reject, superseding. She reports
+"what changed and why" after the fact instead of asking for permission in advance. Only four
+things go to the human: (1) the goal itself changed, or is too ambiguous to judge the scope;
+(2) two requirements conflict with no self-consistent trade-off; (3) an irreversible or
+high-cost action (release, repo-level data deletion, external publication); (4) the same task
+was handled three times without progress.
+
+The task tree is a living structure, not a one-shot plan:
+
+- **edit** — `hive_tasks action=edit` partially updates a pending/failed task: title,
+  role, priority, acceptance, scope (replace: the runner translates it to scope add/remove),
+  dependencies (replace), tags and the superseded flag. Goal and draft cannot be edited; the
+  CLI refuses claimed/done tasks (reopen first).
+- **split** — `hive_tasks action=split` atomically replaces one task with **at least two**
+  fine-grained tasks (each with its own acceptance or the parent's) and marks the original
+  superseded in the same transaction (`replacedBy` = first child), without changing its
+  state. Each child may override role/scope/acceptance/after; priority and tags are inherited.
+- **supersede** — `hive_tasks action=supersede` marks a task as superseded **without changing
+  its state** (a reason is required), so a claimed/running task can be marked and allowed to
+  finish; it is never dispatched again and never gates the pipeline.
+- **rm** — `hive_tasks action=rm` deletes a card whose content has no value; the queen records
+  an intervention event with the card summary first, so the deletion is visible in the history.
+
+Decomposition is continuous: plan only what can be determined now, and add/edit/split cards as
+later messages and discoveries arrive. Every change also evaluates its impact:
+
+| Situation | Queen action |
+| --- | --- |
+| an affected card is running | `hive_intervene action=pause` (stop new dispatch for the repo) or `action=abort` (stop that worker now; the card is recorded failed with the reason), or let it finish and `action=supersede` it |
+| an affected card is claimed but waiting | `hive_tasks action=edit` (priority/after) or `supersede`, then reopen/rebuild as needed |
+| a done card was overturned | reopen it (with guidance) or add a fine-grained correction card linked with `after` |
+| a dependency disappeared | edit the dependents' `after` list, or split them again |
+
+Events make the history auditable: hive-tasks writes `task_edit`, `task_split` and
+`task_supersede` to `.hive/events.jsonl`; the runner writes `queen_intervention
+{ card, action, reason }` for the queen's decisions. Every report states **what changed, why,
+and which cards were affected**.
+
 ### Architecture review is audited
 
 A `done` task must carry an `arch_review` event. Every patrol checks the board; a done
@@ -271,7 +318,7 @@ DSH 0.2.2-rc.5):
 <summary>Manual profile edit (same result, only needed when the CLI is unavailable)</summary>
 
 While DSH Desktop is not running, add `"dsh-hive-panel": ">=0.2.3"` and
-`"dsh-hive-runner": "^0.7.0"` to the profile's `dependencies`, add both names to
+`"dsh-hive-runner": "^0.8.0"` to the profile's `dependencies`, add both names to
 `dsh.profile.bundles`, then `cd ~/.dsh/profiles/desktop && pnpm install`.
 
 </details>

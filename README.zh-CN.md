@@ -55,7 +55,7 @@
 | 工具 | 女王用它做什么 |
 | --- | --- |
 | `hive_board`、`hive_tasks_ready` | 看谁在做什么、现在哪些任务可跑 |
-| `hive_tasks` | `list`/`show`（任务 + 最近一次 run 记录：输出尾部、心跳、overlap）与 `add`/`reopen`/`retry`/`rm`，用于排序、拆分、处置失败 |
+| `hive_tasks` | `list`/`show`（任务 + 最近一次 run 记录：输出尾部、心跳、overlap）与 `add`/`edit`/`split`/`supersede`/`reopen`/`retry`/`rm`，用于目标演进、排序、拆分、处置失败 |
 | `hive_arch_review` | 对已验收（done）的任务做架构复审并落一条 `arch_review` 事件 `{ kind, task, verdict, findings }` 到 `.hive/events.jsonl` |
 | `hive_events` | 读事件尾部（例如哪些已完成的任务还没复审） |
 | `hive_lesson_add`、`hive_recall` | 知识管理：规划前读经验，一轮结束后写经验 |
@@ -143,6 +143,45 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
 下一次智能体 prompt 也会以它开头；事件尾部（`hive_events` / 面板事件列表）能看到每次处置
 记录，删除类事件还带被删任务摘要。
 
+### 目标演进与任务生命周期
+
+人类的每次发言是主要输入。每次先判断：这是不是对目标的变更——**新增 / 修改 / 删除 / 收窄 /
+放宽**？先把理解明确说出来（"这把目标收窄为 X"）再动手。女王不会悄悄改目标；**目标本身变了**
+属于要交给人类的四类情况之一，但在已确认的目标框架内，她自主决定并事后汇报。
+
+**自主性。** 拆卡、改任务细节、拆分、删除卡片、调顺序、暂停/恢复、重试、架构复审 reject、
+标记 superseded——这些都由女王自己决定，做完汇报「改了什么、为什么」，不需要事前征求同意。
+只有四类情况找人类：(1) 目标本身变了，或含糊到无法判断范围；(2) 两个要求互相冲突且无法
+自洽取舍；(3) 不可逆或高代价动作（发版、删仓库级数据、对外发布）；(4) 同一任务处置 3 次
+仍无进展。
+
+任务树是活的，不是一次性计划：
+
+- **edit** —— `hive_tasks action=edit` 局部修改 pending/failed 任务：标题、角色、优先级、
+  验收命令、scope（替换语义：runner 会翻译成 scope add/remove）、依赖（替换）、tags 与
+  superseded 标记。goal 与 draft 不能编辑；claimed/done 任务先 reopen，CLI 会拒绝。
+- **split** —— `hive_tasks action=split` 在一个事务里用**至少两张**细粒度任务替换原任务
+  （每张可带自己的验收，否则继承父任务），原任务标记 superseded（`replacedBy` = 第一张子任务），
+  状态不变。子任务可覆盖 role/scope/acceptance/after，priority 与 tags 继承父任务。
+- **supersede** —— `hive_tasks action=supersede` 只加 superseded 标记，**不改四态**（必须给
+  reason）：正在 claimed/running 的任务也可以标记并让它跑完，此后不再派发、也不参与门禁进度。
+- **rm** —— `hive_tasks action=rm` 删除已无价值的卡；女王会先写带卡片摘要的处置事件，删除
+  不会无声消失。
+
+拆解是持续过程：每轮只产出「现在能确定的」任务，后续消息与新发现再用 add/edit/split 调整。
+每次变更都要评估影响面：
+
+| 情况 | 女王动作 |
+| --- | --- |
+| 受影响卡在运行 | `hive_intervene action=pause`（停该仓库新派发）或 `action=abort`（立刻停掉该 worker，卡按 reason 记 failed），或让它跑完再 `action=supersede` |
+| 受影响卡仅被 claim 等待 | `hive_tasks action=edit`（优先级/依赖）或 `supersede`，必要时再 reopen/rebuild |
+| 已完成的卡被推翻 | reopen（带指导）或新开细粒度修正卡，用 `after` 关联 |
+| 依赖消失 | 改受影响卡的 `after`，或重新拆卡 |
+
+事件保证可追溯：hive-tasks 写 `task_edit` / `task_split` / `task_supersede` 到
+`.hive/events.jsonl`；runner 为女王的决策写 `queen_intervention { card, action, reason }`。
+每次汇报都要说明**改了什么、为什么、影响了哪些卡**。
+
 ### 架构复审会被审计
 
 每个 `done` 任务必须有一条 `arch_review` 事件。每次巡检都会核对看板：done 超过
@@ -197,7 +236,7 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
 <details>
 <summary>手工改 profile（效果相同，仅在 CLI 不可用时使用）</summary>
 
-在 DSH Desktop 退出时，把 `"dsh-hive-panel": ">=0.2.3"` 与 `"dsh-hive-runner": "^0.7.0"`
+在 DSH Desktop 退出时，把 `"dsh-hive-panel": ">=0.2.3"` 与 `"dsh-hive-runner": "^0.8.0"`
 加进 profile 的 `dependencies`、把两个包名加进 `dsh.profile.bundles`，然后
 `cd ~/.dsh/profiles/desktop && pnpm install`。
 

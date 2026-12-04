@@ -1113,6 +1113,27 @@ test('a stalled heartbeat emits a heartbeat-warn anomaly', async () => {
   await running;
 });
 
+test('a queen abort stops the live worker and fails the card with her reason', async () => {
+  const { commands, calls } = makeCommands();
+  const { ctx } = makeCtx({
+    startResult: (request) => new Promise((resolve) => {
+      request.signal?.addEventListener('abort', () => resolve({ stopReason: 'aborted' }), { once: true });
+    }),
+  });
+  const runner = makeRunner({ ctx, config: { ...baseConfig(), cardTimeoutMs: 60_000 }, commands });
+  const running = runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+  const active = await waitForActive(runner, REPO);
+  assert.ok(active !== null);
+  assert.deepEqual(runner.abortCard(REPO, 'c1', 'goal changed: replaced by c2'), { aborted: true, cardId: 'c1' });
+  const result = await running;
+  assert.equal(result.state, 'failed');
+  assert.match(result.reason, /aborted on request: goal changed: replaced by c2/);
+  assert.equal(runner.activeRuns(REPO).length, 0);
+  assert.ok(calls.some(([name]) => name === 'fail'), 'the card is recorded failed');
+  // Aborting an unknown or finished card is a no-op.
+  assert.deepEqual(runner.abortCard(REPO, 'c1', 'again'), { aborted: false, cardId: 'c1' });
+});
+
 test('a failing anomaly sink never fails the card', async () => {
   const repo = tempRunRepo();
   try {

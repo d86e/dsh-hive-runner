@@ -99,6 +99,18 @@ test('draft cards never gate progress', () => {
   assert.equal(phase.base.outstanding, 0);
 });
 
+test('superseded cards never gate progress and are not dispatched', () => {
+  const phase = gatePhase([
+    card('a', { state: 'done' }),
+    { ...card('old-1'), superseded: true },
+    card('group-1', { tags: [GATE_GROUP_TAG] }),
+  ]);
+  assert.equal(phase.phase, 'group');
+  assert.equal(phase.base.total, 1);
+  assert.equal(phase.base.outstanding, 0);
+  assert.equal(gateAllows({ ...card('old-1'), superseded: true }, phase.phase), false);
+});
+
 test('an unknown board read never dispatches a gate card', () => {
   assert.equal(gateAllows(card('a'), 'unknown'), true);
   assert.equal(gateAllows(card('group-1', { tags: [GATE_GROUP_TAG] }), 'unknown'), false);
