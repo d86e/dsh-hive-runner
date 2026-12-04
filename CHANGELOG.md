@@ -27,6 +27,10 @@ iterations of the plugin before this repository was published.
   queen Session and every panel snapshot re-registers it after a plugin restart.
 
 
+### Published
+
+- npm: `dsh-hive-runner@0.6.7` on 2026-12-04.
+
 ## [0.6.6] - 2026-12-04
 
 ### Changed
