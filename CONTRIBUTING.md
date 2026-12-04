@@ -6,8 +6,8 @@ Thanks for taking the time to contribute.
 
 - No runtime dependencies other than the DSH packages that the host already provides.
   `@deepseek-ai/dsh-tools` is a peer dependency.
-- Never spawn a process directly: every command goes through `ctx.shell`, every card
-  worker through `ctx.subagents`. `test/architecture.test.js` enforces both.
+- Never spawn a process directly: every command goes through `ctx.shell`, every task
+  agent through `ctx.subagents`. `test/architecture.test.js` enforces both.
 - User documentation (README.md, README.zh-CN.md) is for users: no transport route, op
   name or request/response shape. The protocol is [SPEC.md](SPEC.md); implementation
   notes are [docs/DESIGN.md](docs/DESIGN.md).
@@ -32,7 +32,7 @@ machine; `docs/DESIGN.md` is the maintainer document.
 
 1. Link the checkout into a DSH profile, add repositories to the `hive-runner` config
    entry and restart DSH (see [README.md](README.md#install)).
-2. Add a ready card to a repository with `hive-tasks` and watch the Runner tab.
+2. Add a ready task to a repository with `hive-tasks` and watch the Hive panel.
 3. Tests and checks must not start or restart DSH and must not touch `~/.dsh`.
 
 ## Protocol changes
@@ -57,11 +57,11 @@ Publishing is manual because npm needs a human login; CI only runs tests.
    Confirm the packed list contains `index.js`, `lib/`, `docs/`,
    `cordis.patch.yml`, `SPEC.md`, both READMEs, CHANGELOG and LICENSE, and nothing
    from `test/`, `.github/` or the editor config.
-3. Commit (`chore: release 0.6.0`), tag it and push:
+3. Commit (`chore: release <version>`), tag it and push:
 
    ```bash
-   git tag -a v0.6.0 -m v0.6.0
-   git push origin main v0.6.0
+   git tag -a v<version> -m v<version>
+   git push origin main v<version>
    ```
 
 4. Log in to npm **as `d86e`** (`npm login`; 2FA prompt) and publish:

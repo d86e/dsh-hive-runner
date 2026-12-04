@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [Unreleased]
+
+### Documentation
+
+- Aligned `README.md`, `README.zh-CN.md`, `SPEC.md`, `docs/DESIGN.md`, `CONTRIBUTING.md`
+  and `SECURITY.md` with the 0.7 code: task/agent terminology, queen-session parenting
+  rules, the panel's agent-concurrency and resume controls, intervention/arch-review
+  event shapes, the Node 22.19 floor and the current test count. No behaviour change.
+
 ## [0.7.0] - 2026-12-04
 
 The queen becomes a coordinator: the supervisor now feeds her the anomalies she has to
@@ -43,8 +52,8 @@ without editing code or claiming cards.
   and more than three interventions on one stuck card write `queen_escalation` and raise
   the red-flag anomaly.
 - New tools are allowlisted through fixed argv templates: `hive-tasks
-  list/add/reopen/retry/rm` (add via `--draft`), `hive lesson add`, `hive roles
-  list/add/rm` (umbrella `@d86e/hive`, `rolesBin`).
+  list/add/reopen/retry/rm` (add supports an optional `--draft`), `hive lesson add`,
+  `hive roles list/add/rm` (umbrella `@d86e/hive`, `rolesBin`).
 
 ### Changed
 
@@ -58,8 +67,8 @@ without editing code or claiming cards.
 
 - DSH 0.2.2-rc.5: `Agent.followup/steer/inject` and the session-log source-kind rule are
   the APIs used by the notifier. No DSH change is required.
-- Existing configurations keep working: without `listAll` the supervisor is `ungated`,
-  and `notifyQueen: false` leaves delivery in the pending list.
+- Existing configurations keep working: every new key is defaulted, and
+  `notifyQueen: false` leaves delivery in the pending list.
 
 ## [0.6.7] - 2026-12-04
 

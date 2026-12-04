@@ -11,11 +11,11 @@ not describe transport details.
 | `HiveSupervisor` | `ctx.provide('hiveSupervisor', supervisor)` | Resident scheduler service |
 | Timer | `ctx.effect(() => { supervisor.start(); patrol.start(); return () => { patrol.stop(); supervisor.stop(); }; })` | Ticks + queen patrol while DSH runs, independent of browser tabs |
 | Fetch route | `ctx.connection.fetch.register({ path: '/api/hive-runner', methods: ['GET','POST'], requestBody: 'buffered', fetch })` | Same-origin control/observability |
-| Tools | `ctx.tools.register(defineTool(...))` | `hive_run_round`, `hive_tasks_ready`, `hive_board`, `hive_supervisor_status`, `hive_tasks`, `hive_arch_review`, `hive_events`, `hive_lesson_add`, `hive_recall`, `hive_roles`, `hive_supervisor_control`, `hive_anomalies` |
+| Tools | `ctx.tools.register(defineTool(...))` | `hive_run_round`, `hive_tasks_ready`, `hive_board`, `hive_supervisor_status`, `hive_tasks`, `hive_arch_review`, `hive_events`, `hive_lesson_add`, `hive_recall`, `hive_roles`, `hive_supervisor_control`, `hive_anomalies`, `hive_intervene` |
 | Queen notifier | `agent.followup(createUserMessage(...))` on the registered queen Session | One anomaly digest per flush; pending list when no live Session |
 
-All shell work goes through `ctx.shell.resolve` + `ctx.shell.execute`; card
-workers are DSH subagents via `ctx.subagents.startActivation`. No
+All shell work goes through `ctx.shell.resolve` + `ctx.shell.execute`; task
+agents are DSH subagents via `ctx.subagents.startActivation`. No
 `node:child_process` anywhere (architecture test enforces this).
 
 ## 2. HTTP protocol
@@ -47,6 +47,7 @@ Response:
   "waiting": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
+  "pendingAnomalies": 0,
   "repos": [
     {
       "repo": "/abs/repo",
@@ -82,34 +83,40 @@ Response:
           "timeoutAt": "2026-12-04T00:15:03.000Z"
         }
       ],
-      "limitsError": null
+      "limitsError": null,
+      "environmentError": null,
+      "mode": null,
+      "frozenSkipped": 0,
+      "lastSkipReason": null,
+      "gate": null
     }
   ]
 }
 ```
 
-- `roles[role].limit` — effective live-worker cap (persisted file > config >
+- `roles[role].limit` — effective live-agent cap (persisted file > config >
   `defaultRoleConcurrency`).
-- `roles[role].live` — card workers running **now**; a completed worker frees
+- `roles[role].live` — task agents running **now**; a completed agent frees
   its slot immediately.
-- `roles[role].queued` — fetched cards waiting for a slot (they do not count
+- `roles[role].queued` — fetched tasks waiting for a slot (they do not count
   against `live`).
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or
   last drain.
-- `queenSessionId` — the queen conversation registered by the panel; every worker is
-  parented to exactly this Session. `waiting` is `"no-queen-session"` until the
-  registration arrives (startup-order hint, not an error); the supervisor never
-  falls back to another Session. Workers/run records carry `parentSource: "queen"`.
-- `workers` — live workers in this repository: `cardId`, `role`, `agent`,
+- `queenSessionId` — the queen conversation registered by the panel; agents are
+  parented to that Session while its Agent is live. `waiting` is
+  `"no-queen-session"` until the registration arrives (startup-order hint, not an
+  error); the registration is only replaced by a new registration. Status workers and
+  run records carry `parentSource: "queen"` when the registered Session parented them.
+- `workers` — live agents in this repository: `cardId`, `role`, `agent`,
   `sessionId`, `agentName`, `startedAt`, `lastOutputAt`, `heartbeat`
   (`ok`/`warn`), `claimDeadline`, `timeoutAt`. The Session id is written into the
   `.hive/runs/<cardId>.json` record as soon as the activation is accepted.
 - `state` — `idle` | `running` | `backoff` | `paused`.
 
-Every card has a hard `cardTimeoutMs` deadline (default 15 min); when it expires
-the worker is aborted, the card is recorded failed and its announcements are released.
+Every task has a hard `cardTimeoutMs` deadline (default 15 min); when it expires
+the agent is aborted, the task is recorded failed and its announcements are released.
 The claim TTL is observability only (`claimDeadline` in status) and never aborts a
-running card. While a worker runs, the repository HEAD is polled as the output signal;
+running task. While an agent runs, the repository HEAD is polled as the output signal;
 no movement for `heartbeatWarnMs` marks `heartbeat: "warn"` in status/run record.
 
 ### `POST ?op=pause` / `POST ?op=resume`
@@ -137,13 +144,15 @@ Body:
 
 Body: `{ "sessionId": "<live queen Session id>" }`.
 
-- Registers the queen conversation that owns every worker. The panel calls this
+- Registers the queen conversation that parents task agents. The panel calls this
   when its init/queen activation succeeds (or calls the `hiveSupervisor`
   service's `setQueenSession()` from the host side). Registration is in-memory;
   after a plugin restart the next panel access re-registers it.
 - Until registration the supervisor does not dispatch: `status` reports
   `waiting: "no-queen-session"` per repository and at the top level. This is a
-  startup-order hint, not an error; the supervisor never picks another Session.
+  startup-order hint, not an error. While registered, its live Agent is the parent;
+  if it cannot be resolved the round falls back to `parentSession` / the first live
+  Agent, and defers with `hive/no-parent-agent` when no Agent is live.
 - Returns `{ ok: true, op: "queen", queenSessionId, waiting: null, repos: ... }`.
 - Missing `sessionId` -> `400` `hive/missing-session-id`; non-POST -> `405`.
 ## 3. Per-repository limits
@@ -168,29 +177,29 @@ reported in status). File shape:
 
 ## 4. Concurrency and capacity
 
-- Default behaviour: at most 5 **live** workers per role per repository.
-- Queued cards do not occupy a slot. A worker that finishes a card immediately
-  takes the next queued card of the same role.
+- Default behaviour: at most 5 **live** agents per role per repository.
+- Queued tasks do not use a slot. An agent that finishes a task immediately takes the
+  next queued task of the same role.
 - `maxConcurrentRepos` (default 2) limits how many repositories may drain at the
   same time. A repository is always serial.
 - DSH's `subagent.maxActiveSubagents` is the hard ceiling below the plugin:
   `startActivation` can reject with `ACTIVATION_LIMIT_REACHED`. The queue
-  treats that as a retry: the claimed card goes back to its role queue, the
-  worker waits `capacityRetryMs` (default 2000), and retries. Nothing is
+  treats that as a retry: the claimed task goes back to its role queue, the
+  agent waits `capacityRetryMs` (default 2000), and retries. Nothing is
   dropped.
-- A role limit of `0` leaves its ready cards untouched on the Hive board.
+- A role limit of `0` leaves its ready tasks untouched on the Hive board.
 
 ## 5. Supervisor state machine
 
 ```text
-idle --tick, ready cards--> running --drain done--> idle (next tick in intervalMs)
-idle --tick, no cards--> backoff (idleBackoffMs 120s)
+idle --tick, ready tasks--> running --drain done--> idle (next tick in intervalMs)
+idle --tick, no tasks--> backoff (idleBackoffMs 120s)
 running --drain exception--> backoff (intervalMs * 2^failures, capped idleBackoffMs)
 running --3 consecutive exceptions--> paused (auto; requires resume)
 paused --resume--> idle
 ```
 
-Card-level failures (no commit / acceptance failure / non-completed subagent)
+Task-level failures (no commit / acceptance failure / non-completed subagent)
 are recorded in Hive as `fail` and do not count as round exceptions.
 Environmental errors (no live parent Agent, no subagent provider) are
 deferrable: they set `lastError` and back off for `idleBackoffMs` without
@@ -202,14 +211,14 @@ consuming the failure budget.
 | --- | --- |
 | `index.js` | Cordis plugin entry: config, limits store, supervisor service/timers, Fetch route, queen tools, anomaly feed + notifier + patrol wiring |
 | `lib/supervisor.js` | Repository registry + state machine + per-repo queue/backlog/roles; emits supervision anomalies; exposes pause/resume/setRoleLimits/status (with pendingAnomalies) |
-| `lib/queue.js` | Live-only per-role worker pools, immediate slot refill, capacity requeue, per-role state callback |
-| `lib/round.js` | One card end to end: claim → announcement/timeout guard (`hive guard` overlaps) + lesson read (`hive recall`) → subagent activation → commit/acceptance verify → done/fail + last-run record; emits card anomalies |
-| `lib/runs.js` | `<repo>/.hive/runs/<cardId>.json` last-run records: path validation, 200-line/32-KiB output truncation, optional worker identity, advisory `overlaps`, `lessons` summary, best-effort write and `readRunRecord` for the queen |
-| `lib/anomalies.js` | Supervision anomaly feed: coalescing per (kind, repo, card), bounded queue, pending/delivered state, compact digest |
+| `lib/queue.js` | Live-only per-role agent pools, immediate slot refill, capacity requeue, per-role state callback |
+| `lib/round.js` | One task end to end: claim → announcement/timeout guard (`hive guard` overlaps) + lesson read (`hive recall`) → subagent activation → commit/acceptance verify → done/fail + last-run record; emits task anomalies |
+| `lib/runs.js` | `<repo>/.hive/runs/<cardId>.json` last-run records: path validation, 200-line/32-KiB output truncation, optional agent identity, advisory `overlaps`, `lessons` summary, best-effort write and `readRunRecord` for the queen |
+| `lib/anomalies.js` | Supervision anomaly feed: coalescing per (kind, repo, task id), bounded queue, pending/delivered state, compact digest |
 | `lib/notify.js` | Queen message injection: resolve the live Agent for the registered Session and deliver one identified user-role message (followup/steer/inject) |
 | `lib/patrol.js` | 5-minute queen patrol: run the optional audit hook, scan supervisor status for auto-pause/environment/heartbeat/timeout anomalies, flush one digest, stay silent when healthy |
-| `lib/gates.js` | Gate pipeline: tag classification (~gate:group~, ~gate:overall~), phase computation (base -> group -> overall -> released/no-overall), release readiness and dispatch filtering |
-| `lib/audit.js` | Patrol audit: done cards without an ~arch_review~ event become ~arch-review-missing~ anomalies; more than three ~queen_intervention~ events on one stuck card write ~queen_escalation~ and raise the red-flag anomaly |
+| `lib/gates.js` | Gate pipeline: tag classification (`gate:group`, `gate:overall`), phase computation (base -> group -> overall -> released/no-overall), release readiness and dispatch filtering |
+| `lib/audit.js` | Patrol audit: done tasks without an `arch_review` event become `arch-review-missing` anomalies; more than three `queen_intervention` events on one stuck task write `queen_escalation` and raise the red-flag anomaly |
 | `lib/events.js` | `.hive/events.jsonl` append/read plus the `arch_review`, `queen_intervention` and `queen_escalation` event contracts |
 | `lib/limits.js` | `<repo>/.hive/limits.json` read/write/hot-reload and precedence helpers |
 | `lib/config.js` | Config defaults/validation (`patrolMs`, `notifyQueen`, `anomaly*`, `rolesBin`), role map parsing, effective-limit helpers |
@@ -220,18 +229,18 @@ consuming the failure budget.
 
 ## 7. Security notes
 
-- Commands are built from fixed templates; card ids, roles, agents, TTLs and
+- Commands are built from fixed templates; task ids, roles, agents, TTLs and
   shas are regex-validated, free text is POSIX-quoted before entering `bash -c`.
 - Agentless supervisor calls resolve the deployment sandbox policy and pin its
   workspace root to the target repository; tool-triggered calls use the calling
   session's policy.
-- Card `acceptance` is repository-controlled shell under the same policy: treat
+- Task `acceptance` is repository-controlled shell under the same policy: treat
   the repository as trusted input.
 
 ## 8. Tests
 
 `node --test test/*.test.js`. Suites: supervisor state machine, limits
-persistence/hot reload, live-only role queue, single-card round paths (announcement
+persistence/hot reload, live-only role queue, single-task round paths (announcement
 overlaps, lesson reads, timeouts, emitted anomalies), the anomaly feed/patrol/notifier
 pipeline, arch-review event log, config, HTTP protocol (including `op=limits` and
 `op=pending`/`op=ack` validation), discovery, the command allowlist (including the
@@ -241,12 +250,12 @@ protocol hygiene).
 ## 9. Queen coordination
 
 The runner treats the registered queen Session as a coordinator: it gets tools to
-order/split/triage cards, throttle the swarm, record architecture reviews and read
+order/split/triage tasks, throttle the swarm, record architecture reviews and read
 lessons, and the supervisor feeds it anomalies. The design constraints:
 
-- **No board mutation from the supervisor for card decisions**: the supervisor runs
-  cards; the queen decides reopen/retry/add/rm/pause/limits. The two never claim the
-  same card.
+- **No board mutation from the supervisor for task decisions**: the supervisor runs
+  tasks; the queen decides reopen/retry/add/rm/pause/limits. The two never claim the
+  same task.
 - **One digest, only on anomalies**: events coalesce and debounce; a healthy swarm
   sends nothing. The patrol exists to catch what the event path missed, not to poll
   the model.

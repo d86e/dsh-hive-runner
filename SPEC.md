@@ -15,7 +15,7 @@ notes are in [docs/DESIGN.md](docs/DESIGN.md).
 | `main` / `exports["."]` | `./index.js` | Cordis host plugin (`name`, `inject`, `apply`) |
 | `dsh.bundle.patch` | `./cordis.patch.yml` | Inserts the host plugin entry (`id: hive-runner`) into the composition |
 | `peerDependencies` | `@deepseek-ai/dsh-tools` | Provided by the DSH host |
-| `engines.node` | `>=22` | Matches the DSH runtime |
+| `engines.node` | `>=22.19` | Matches the DSH runtime |
 
 ## 2. Host surfaces
 
@@ -25,9 +25,9 @@ notes are in [docs/DESIGN.md](docs/DESIGN.md).
 | Timer | `ctx.effect(() => { supervisor.start(); patrol.start(); return () => { patrol.stop(); supervisor.stop() } })` | Ticks while DSH runs, independent of browser tabs |
 | Fetch route | `ctx.connection.fetch.register({ path: '/api/hive-runner', methods: ['GET','POST'], requestBody: 'buffered', fetch })` | Same-origin control and observability |
 | Queen notifier | `agent.followup(createUserMessage(...))` on the live registered queen Session | Delivers one anomaly digest; `steer`/`inject` fallbacks |
-| Tools | `ctx.tools.register(defineTool(...))` | See §7: round/board/tasks/arch-review/events/lessons/recall/roles/supervisor-control/anomalies |
+| Tools | `ctx.tools.register(defineTool(...))` | See §7: round/board/tasks/arch-review/events/lessons/recall/roles/supervisor-control/interventions/anomalies |
 
-All shell work goes through `ctx.shell.resolve` + `ctx.shell.execute`; card workers are
+All shell work goes through `ctx.shell.resolve` + `ctx.shell.execute`; task agents are
 DSH subagents started with `ctx.subagents.startActivation`. The plugin never imports
 `node:child_process` (architecture test).
 
@@ -99,27 +99,29 @@ wrong method -> `405` (`hive/method-not-allowed`).
       "environmentError": null,
       "mode": null,
       "frozenSkipped": 0,
-      "lastSkipReason": null
+      "lastSkipReason": null,
+      "gate": null
     }
   ]
 }
 ```
 
-- `roles[role].limit` — effective live-worker cap (persisted file > repo config >
+- `roles[role].limit` — effective live-agent cap (persisted file > repo config >
   global role config > `defaultRoleConcurrency`).
-- `roles[role].live` — workers running right now; a finished worker frees its slot
+- `roles[role].live` — agents running right now; a finished agent frees its slot
   immediately.
-- `roles[role].queued` — fetched cards waiting for a slot; they do not count as live.
+- `roles[role].queued` — fetched tasks waiting for a slot; they do not count as live.
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or last drain.
-- `queenSessionId` — the queen conversation registered by the panel; every worker is
-  parented to it. `waiting` is `"no-queen-session"` until that registration happens.
+- `queenSessionId` — the queen conversation registered by the panel; agents are
+  parented to that Session while it is live (see §8). `waiting` is
+  `"no-queen-session"` until that registration happens.
 - `waiting` — per repository (and top level) `"no-queen-session"` before the queen
   Session is registered; then `null`. It is a startup-order hint, never an error.
-- `workers` — the cards currently running in this repository, each with
+- `workers` — the agents currently running in this repository, each with
   `cardId`, `role`, `agent`, `sessionId`, `agentName`, `parentSource` (`queen`),
   `startedAt`, `lastOutputAt`,
   `heartbeat` (`ok` | `warn`), `claimDeadline` and `timeoutAt`; the panel uses the
-  Session id to open the worker chat.
+  Session id to open the agent chat.
 - `state` — `idle` | `running` | `backoff` | `paused`.
 
 ### 3.2 `POST ?op=pause` / `POST ?op=resume`
@@ -169,27 +171,27 @@ The persisted file contains only runtime overrides and is safe to commit. Shape:
 
 ## 5. Concurrency and capacity
 
-- At most 5 **live** workers per role per repository by default.
-- Queued cards do not occupy a slot; when a worker finishes it immediately takes the next
-  queued card of the same role.
+- At most 5 **live** agents per role per repository by default.
+- Queued tasks do not use a slot; when an agent finishes it immediately takes the next
+  queued task of the same role.
 - `maxConcurrentRepos` (default 2) limits how many repositories drain at the same time;
   a single repository is always serial.
 - DSH's `subagent.maxActiveSubagents` is the hard ceiling below the plugin:
   `startActivation` can reject with `ACTIVATION_LIMIT_REACHED`. The queue requeues the
-  claimed card, waits `capacityRetryMs` (default 2000) and retries; nothing is dropped.
-- A role limit of `0` leaves the role's ready cards untouched on the Hive board.
+  claimed task, waits `capacityRetryMs` (default 2000) and retries; nothing is dropped.
+- A role limit of `0` leaves the role's ready tasks untouched on the Hive board.
 
 ## 6. Supervisor state machine
 
 ```text
-idle --tick, ready cards--> running --drain done--> idle (next tick)
-idle --tick, no cards--> backoff (idleBackoffMs)
+idle --tick, ready tasks--> running --drain done--> idle (next tick)
+idle --tick, no tasks--> backoff (idleBackoffMs)
 running --drain exception--> backoff (intervalMs * 2^failures, capped at idleBackoffMs)
 running --3 consecutive exceptions--> paused (auto; requires explicit resume)
 paused --resume--> idle
 ```
 
-Card-level failures (no commit, acceptance failure, non-completed subagent) are recorded
+Task-level failures (no commit, acceptance failure, non-completed subagent) are recorded
 in Hive as `fail` and do not count as round exceptions. Environmental errors (no live
 parent agent, no subagent provider) are deferrable: they set `lastError` and back off
 for `idleBackoffMs` without consuming the failure budget.
@@ -201,73 +203,76 @@ repository unless it is that default.
 
 | Tool | Parameters | Output |
 | --- | --- | --- |
-| `hive_run_round` | `repo`, `ttl`, `agent` | Per-card results, role state and remaining queue |
-| `hive_tasks_ready` | `repo`, `role`, `limit` | Ready cards, best first |
+| `hive_run_round` | `repo`, `ttl`, `agent` | Per-task results, role state and remaining queue |
+| `hive_tasks_ready` | `repo`, `role`, `limit` | Ready tasks, best first |
 | `hive_board` | `repo` | Presence board |
 | `hive_supervisor_status` | - | Same data as `GET ?op=status` (including `pendingAnomalies`) |
-| `hive_tasks` | `action` = `list`/`show`/`add`/`reopen`/`retry`/`rm` + card fields | Cards with a `lastRun` summary (output tail, heartbeat, overlaps); add/reopen/retry/rm return the changed card |
-| `hive_arch_review` | `repo`, `card`, `verdict: pass\|reject`, `findings[]`, `summary` | Appends an `arch_review` event; the card must be `done`; a `reject` needs at least one actionable finding |
+| `hive_tasks` | `action` = `list`/`show`/`add`/`reopen`/`retry`/`rm` + task fields | Tasks with a `lastRun` summary (output tail, heartbeat, overlaps); add/reopen/retry/rm return the changed task |
+| `hive_arch_review` | `repo`, `card`, `verdict: pass\|reject`, `findings[]`, `summary` | Appends an `arch_review` event; the task must be `done`; a `reject` needs at least one actionable finding |
 | `hive_events` | `repo`, `kind`, `task`, `limit` | Event-log tail, newest first |
 | `hive_lesson_add` | `repo`, `text`, `scope`, `evidence`, `status` | `hive lesson add` output |
 | `hive_recall` | `repo`, `query` | Applicable lessons |
 | `hive_roles` | `action` = `list`/`add`/`rm` + `name`, `adapter`, `model`, `prompt`, `description`, `force` | `hive roles` output |
 | `hive_supervisor_control` | `action` = `status`/`pause`/`resume`/`limits`, `repo`, `reason`, `roleLimits` | Supervisor/repository snapshot |
 | `hive_anomalies` | `action` = `list`/`ack`/`patrol`, `ids`, `all`, `limit` | Pending digest queue or one patrol result |
-| `hive_intervene` | `repo`, `action: reopen|split|reassign|pause|fail|guide|remove|rebuild|escalate`, `card`, `reason`, `cards[]`, `role`, `sessionId` | The intervention event, created cards, intervention count and escalation flag |
+| `hive_intervene` | `repo`, `action: reopen|split|reassign|pause|fail|guide|remove|rebuild|escalate`, `card`, `reason`, `cards[]`, `role`, `sessionId` | The intervention event, created tasks, intervention count and escalation flag |
 
-The queen's tools never claim or finish a card: `hive-tasks claim`/`done` stay with the
-supervisor. `hive tasks rm` is forwarded without `--force`, so a claimed card is refused
-by the CLI instead of being deleted under a live worker.
+The queen's tools never claim or finish a task: `hive-tasks claim`/`done` stay with the
+supervisor. `hive tasks rm` is forwarded without `--force`, so a claimed task is refused
+by the CLI instead of being deleted under a live agent. `hive_run_round` refuses to run
+before a queen Session is registered (it throws `waiting: no-queen-session`).
 
 Tool-triggered rounds use the calling Session's sandbox policy; resident rounds use the
 deployment policy with the repository pinned as the workspace root.
 
-## 8. Round preconditions and worker protocol
+## 8. Round preconditions and agent protocol
 
-Every card worker is parented to the **queen conversation**: the Session where the
+Every task agent is parented to the **queen conversation**: the Session where the
 panel was initialised and the queen took over. The panel registers that Session id
 with the supervisor (`POST /api/hive-runner?op=queen { sessionId }` or
 `hiveSupervisor.setQueenSession()`); the registration lives in plugin memory and the
 next panel access re-registers it after a restart. Before registration the supervisor
 does not dispatch: the round is skipped and status reports
-`waiting: "no-queen-session"` (a startup-order hint, not an error). The supervisor
-always uses exactly the registered queen Session and never falls back to another
-Session or an arbitrary live agent. Once registered, dispatch does not depend on any
-other user session being live.
+`waiting: "no-queen-session"` (a startup-order hint, not an error). While the
+registered Session is live, every activation uses exactly its Agent. If that Agent
+cannot be resolved any more (for example the Session was closed), parent resolution
+falls back to `config.parentSession` and then to the first live Agent; when no Agent is
+live the round defers with `hive/no-parent-agent` and the task is not failed. Once
+registered, dispatch does not depend on any other user session being live.
 
 Before every drain the supervisor requires a Hive-initialised repository whose
 `<repo>/.git/hooks/pre-commit` runs merge-on-commit (it mentions merge-on-commit or moc).
 A missing hook is a deferrable environment error: the repository backs off,
-`environmentError` is reported, and no card is failed and no auto-pause counts.
+`environmentError` is reported, and no task is failed and no auto-pause counts.
 
-Per card:
+Per task:
 
-1. `hive guard <scope...> --task <id> --ttl <ttl> --json` announces the card's scope
-   before the worker starts, using the claim agent and a per-card `HIVE_INSTANCE` (the
-   card id) so concurrent workers of one runner are distinct announcers. hive-consensus
+1. `hive guard <scope...> --task <id> --ttl <ttl> --json` announces the task's scope
+   before the agent starts, using the claim agent and a per-task `HIVE_INSTANCE` (the
+   task id) so concurrent agents of one runner are distinct announcers. hive-consensus
    1.5.0 announcements never block: `hive guard` always exits 0 and publishes the
    announced paths on the board. The runner parses the JSON document's advisory
    `overlaps` array, logs the agent names and keeps the entries on the run record. A
    non-zero exit (an unexpected CLI problem) and malformed or empty JSON are tolerated:
-   they are logged or ignored and never fail the card.
+   they are logged or ignored and never fail the task.
 2. `hive recall` runs once for every scope entry and once for the repository root (query
-   `.`); the deduplicated lessons are injected at the top of the worker prompt (after
+   `.`); the deduplicated lessons are injected at the top of the agent prompt (after
    the title/role, before the goal) under `## Recalled experience (hive recall)`. A read
    error is logged and recorded on the run record's `lessons.error`, and never blocks
-   the card. Writing lessons (`hive lesson add`) and reading them at the start are a
+   the task. Writing lessons (`hive lesson add`) and reading them at the start are a
    pair: a lesson nobody reads does not compound.
-3. The worker prompt hard-codes the consensus rules (announce every scope entry
-   including `resource:` keys with `--task <card id>` and the runner's claim identity,
-   so the worker's announcement belongs to this card and can never be mistaken for
+3. The agent prompt hard-codes the consensus rules (announce every scope entry
+   including `resource:` keys with `--task <task id>` and the runner's claim identity,
+   so the agent's announcement belongs to this task and can never be mistaken for
    another writer's; treat overlaps as information only, keep working and do not shrink
    the scope; clear your own announcements before finishing; never delete another
    agent's announcements) and the commit rules (plain `git commit` only, never
    `--no-verify`/history rewrites, resolve hook conflicts in place keeping both sides).
 4. Every Hive/git shell command carries `HIVE_AGENT=<claim identity>` in its
-   environment; every per-card Hive command (`claim`, `guard`, `done`, `fail`,
-   `release`, `renew`) also carries `HIVE_INSTANCE=<card id>`. Worker subagent
+   environment; every per-task Hive command (`claim`, `guard`, `done`, `fail`,
+   `release`, `renew`) also carries `HIVE_INSTANCE=<task id>`. Subagent
    activations inject both variables into the
-   in-process worker environment for their lifetime (DSH's model-facing bash tool
+   in-process agent environment for their lifetime (DSH's model-facing bash tool
    inherits ambient env) and restore the previous values afterwards.
 5. Done verification requires HEAD to have moved and the merge-on-commit hook to still be
    present; announcements for the scope are best-effort released after done or fail.
@@ -278,31 +283,31 @@ Per card:
    `exitCode`/`commit`, optional `overlaps` (`[{ key, agent, task, expiresAt }]`, only
    entries with a non-empty string agent, capped at 100, omitted when empty), `lessons`
    (`{ count, scopes, error? }`: the number of deduplicated lessons read, the queries
-   used and the read error when one occurred), and `output` (the worker's final
+   used and the read error when one occurred), and `output` (the agent's final
    result message only: the text blocks of its last assistant message, with
    reasoning/thinking, tool calls and the narration around them stripped; a provider
    that returned no typed text block falls back to the last non-empty text, and a run
-   with no text at all falls back to the card verdict; capped to the smaller of the
-   last 200 lines and the last 32 KiB of UTF-8). A started worker activation
+   with no text at all falls back to the task verdict; capped to the smaller of the
+   last 200 lines and the last 32 KiB of UTF-8). A started subagent activation
    also adds `sessionId` (the child Session id returned by `startActivation`) and
    `agentName` (its model-facing child name); both keys are omitted when no activation
    was accepted (for example an activation that threw, or a deferrable environment
-   error), so consumers can distinguish "no worker chat" from an empty value. The
-   running record is rewritten as soon as the activation is accepted, so a card that is
-   still in progress already exposes its worker Session and name. The file is
+   error), so consumers can distinguish "no agent chat" from an empty value. The
+   running record is rewritten as soon as the activation is accepted, so a task that is
+   still in progress already exposes its agent Session and name. The file is
    overwritten per attempt, so only the most recent run is kept; read failures and
-   write failures are ignored by the round and never change the card verdict. While the
-   worker runs, the record also carries `heartbeat` (`ok`/`warn`) and
+   write failures are ignored by the round and never change the task verdict. While the
+   agent runs, the record also carries `heartbeat` (`ok`/`warn`) and
    `lastOutputAt`, advanced when the repository HEAD moves.
-7. Every card has a hard wall-clock limit `cardTimeoutMs` (default 15 min). At the
-   deadline the worker signal is aborted, the card is recorded failed with a timeout
+7. Every task has a hard wall-clock limit `cardTimeoutMs` (default 15 min). At the
+   deadline the agent signal is aborted, the task is recorded failed with a timeout
    reason, and the scope announcements are released. The claim TTL never aborts a
-   running card. A running worker whose HEAD has not moved for `heartbeatWarnMs`
+   running task. A running agent whose HEAD has not moved for `heartbeatWarnMs`
    (default 5 min) is marked `heartbeat: "warn"` in status and the run record;
    heartbeat polling uses `heartbeatIntervalMs` (default 30 s).
 
-The supervisor reads the Hive mode every round: in freeze mode only fix cards are
-dispatched, other ready cards stay on the board and are reported through `mode`,
+The supervisor reads the Hive mode every round: in freeze mode only fix tasks are
+dispatched, other ready tasks stay on the board and are reported through `mode`,
 `frozenSkipped` and `lastSkipReason`.
 
 ## 8.6 The queen coordination pipeline
@@ -316,10 +321,10 @@ Two sources feed one digest:
   inside a ten-minute window and are bounded by `anomalyMax`.
 - **Patrol** — `lib/patrol.js` re-reads `supervisor.status()` every `patrolMs`
   (default 5 minutes) and pushes `auto-paused`, `environment-error`, `heartbeat-warn`
-  (worker heartbeat `warn`) and `card-timeout` (worker past `timeoutAt`), so a missed
+  (agent heartbeat `warn`) and `card-timeout` (agent past `timeoutAt`), so a missed
   event is recovered even though only one digest is delivered.
 
-Delivery: card events schedule a debounced flush (`anomalyDebounceMs`, default 3 s); a
+Delivery: task events schedule a debounced flush (`anomalyDebounceMs`, default 3 s); a
 flush renders `renderDigest(pending)` and calls the notifier
 (`lib/notify.js`), which resolves the live Agent for the registered queen Session and
 injects one user-role message:
@@ -340,42 +345,45 @@ delivers nothing.
 
 ## 8.7 Gates and release readiness
 
-Gate ordering is tag-based, never a new card state. `gate:group` cards dispatch only when
-every non-gate base card is `done`; `gate:overall` cards only when every `gate:group` card
-is `done`. A `failed` (or still `claimed`) card is not green and keeps the next gate
+Gate ordering is tag-based, never a new task state. `gate:group` tasks dispatch only when
+every non-gate base task is `done`; `gate:overall` tasks only when every `gate:group` task
+is `done`. A `failed` (or still `claimed`) task is not green and keeps the next gate
 closed. `lib/gates.js` computes `gatePhase(tasks)` -> `{ phase, base, group, overall,
-releaseReady, reason }` with `phase in base|group|overall|released|no-overall|unknown`.
-`releaseReady` requires at least one `gate:overall` card and every gate green;
+releaseReady, reason }` with `phase in base|group|overall|released|no-overall|unknown`
+(`ungated` only exists for in-process configurations without a full-board reader; the
+plugin always wires one, and status `gate` is `null` until the first computation).
+`releaseReady` requires at least one `gate:overall` task and every gate green;
 `no-overall` means the repository does not declare a release gate and cannot be released.
 The supervisor stores the latest phase on the repository entry (status `gate`) and filters
-both the resident round and `hive_run_round` through it. Draft cards (`draft: true`, a
+both the resident round and `hive_run_round` through it. Draft tasks (`draft: true`, a
 hive-tasks 1.8 flag, not a state) are excluded from the phase: a parked idea never blocks
 a gate. When the full board cannot be read
-(`unknown`) only non-gate cards dispatch; gate cards wait.
+(`unknown`) only non-gate tasks dispatch; gate tasks wait.
 
 ## 8.8 Queen interventions
 
-`hive_intervene` performs one action and appends a durable
-`queen_intervention { card, action, reason }` event to `.hive/events.jsonl`:
-`reopen` (guidance in `card.reason`, which the next worker prompt renders as
+`hive_intervene` performs one action and appends a durable `queen_intervention` event
+`{ kind, task, action, reason, newCards?, removed?, sessionId? }` to
+`.hive/events.jsonl`: `reopen` (guidance in the task's `reason`, which the next agent
+prompt renders as
 `## Queen guidance for this attempt`), `split`, `reassign`, `remove` (records
-`{ title, state, scope }` of the deleted card in the event — a deletion must never be
-silent), `rebuild` (remove + recreate with the old id referenced; at most twice per card),
-`pause` (supervisor pause), `fail` (only confirms a card already `failed`; the queen never
-transitions card states), `guide` (delivers a user-role message to a live worker Session
+`{ title, state, scope }` of the deleted task in the event — a deletion must never be
+silent), `rebuild` (remove + recreate with the old id referenced; at most twice per task),
+`pause` (supervisor pause), `fail` (only confirms a task already `failed`; the queen never
+transitions task states), `guide` (delivers a user-role message to a live agent Session
 via the Agent inbox; optional path) and `escalate`. Every action requires a reason. After
-more than three interventions on one card the runner appends a `queen_escalation` event and
+more than three interventions on one task the runner appends a `queen_escalation` event and
 raises the error-severity `queen-escalation` anomaly (red flag for the human).
 
-The patrol also audits done cards for a missing `arch_review` event: past
-`archReviewGraceMs` (default 10 minutes) the card becomes an `arch-review-missing`
+The patrol also audits done tasks for a missing `arch_review` event: past
+`archReviewGraceMs` (default 10 minutes) the task becomes an `arch-review-missing`
 anomaly (warning + pending digest entry).
 
 ## 9. Security invariants
 
 - Commands are built from fixed templates; ids, roles, agents, TTLs and shas are
   regex-validated, free text is POSIX-quoted before entering `bash -c`.
-- Card `acceptance` is repository-controlled shell under the same policy: treat the
+- Task `acceptance` is repository-controlled shell under the same policy: treat the
   repository as trusted input.
 - The route is same-origin and authenticated by DSH; no port is opened.
 - Auto-paused repositories require an explicit resume.
@@ -383,5 +391,7 @@ anomaly (warning + pending digest entry).
 ## 10. Compatibility
 
 Host APIs used: `tools.register`, `shell.resolve/execute`, `subagents.startActivation`,
-`connection.fetch.register`, `provide`, `effect`. A DSH upgrade can change these:
-re-run `npm test` and `npm run check` against the installed DSH before releasing.
+`connection.fetch.register`, `provide`, `effect`, `inject(['connection'])`,
+`agents.get/list` (queen parent + notifier), `sandboxPolicy.resolve`. A DSH upgrade can
+change these: re-run `npm test` and `npm run check` against the installed DSH before
+releasing.
