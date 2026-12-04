@@ -76,6 +76,149 @@ own session.
 - Once registered, dispatch works with zero other user sessions and keeps running when
   the panel/UI is closed.
 
+## The queen as coordinator
+
+Since 0.7 the registered queen Session is a **coordinator, supervisor and reviewer**, not
+only a task splitter. The runner gives her the actions below and feeds her the anomalies
+she must act on. The authoritative contract is `<repo>/.hive/roles/queen.md` (written by
+`hive init`) plus the `hive-queen` skill; this section documents the host behaviour.
+
+### Her actions
+
+| Tool | What the queen uses it for |
+| --- | --- |
+| `hive_board`, `hive_tasks_ready` | who is doing what, what is ready now |
+| `hive_tasks` | `list`/`show` (card + last-run record: output tail, heartbeat, overlaps) and `add`/`reopen`/`retry`/`rm` for ordering, splitting and remediation |
+| `hive_arch_review` | record the architecture review of an accepted (done) card: appends a durable `arch_review` event `{ card, verdict, findings }` to `.hive/events.jsonl` |
+| `hive_events` | read the event tail (for example every `arch_review` still missing) |
+| `hive_lesson_add`, `hive_recall` | knowledge management: read before planning, write after an episode |
+| `hive_roles` | `list`/`add`/`rm` roles in `.hive/roles.yaml` |
+| `hive_supervisor_status`, `hive_supervisor_control` | status; `pause`/`resume` a repository and `limits` (per-role worker caps) to throttle the swarm |
+| `hive_anomalies` | `list`/`ack` the pending anomaly digest, `patrol` runs one audit tick now |
+| `hive_run_round` | run one round on demand |
+
+The hard boundary stays: the queen never claims or finishes a card (`hive-tasks claim` /
+`done` belong to workers and the supervisor) and never edits or commits code. Card
+metadata (add/reopen/retry/rm), roles and lessons are coordination state, not code.
+
+### When the queen hears from the supervisor
+
+The runner turns supervision events — `card-failed`, `card-timeout`,
+`heartbeat-warn`, `worker-aborted`, `round-failed`, `auto-paused`,
+`environment-error` — into one compact digest and **injects it into the queen
+conversation** through DSH's public Agent inbox:
+
+```text
+agent.followup({ id, role: 'user', content: [{ type: 'text', text: digest }],
+                 source: { kind: 'hive-runner' } })
+```
+
+(`followup` queues an ordinary next turn and wakes the queen; `steer`/`inject` are
+fallbacks. The user-role message with a plugin source kind passes the session-log
+contract, so no DSH change is needed.) Duplicate events coalesce per
+`(kind, repo, card)` in a ten-minute window and card events debounce for three seconds,
+so a noisy minute becomes **one** message, not ten.
+
+Two guarantees keep this quiet:
+
+- **Only anomalies are delivered.** A healthy swarm produces no message at all; the
+  periodical **patrol** (`patrolMs`, default 5 minutes) re-reads the supervisor status,
+  reports auto-paused repositories, stalled heartbeats and workers past their deadline,
+  and delivers only when something is pending.
+- **Nothing is lost when no queen is live.** If the panel is closed or the Session is
+  gone the digest stays in the pending list: `hive_anomalies` lists and acknowledges it,
+  `hive_supervisor_status` reports `pendingAnomalies`, and the next registered queen
+  Session flushes the queue. `notifyQueen: false` keeps the pending list only.
+
+### The gates the queen orchestrates
+
+1. **Single card**: the worker commits and the card acceptance command must pass.
+2. **Architecture review**: the queen reviews every accepted card (batched at the next
+   patrol is fine) against directory/module boundaries, dependency direction, naming,
+   duplicated capabilities, error handling, docs/ADR updates, consistency with existing
+   patterns and test coverage; `pass` is recorded as an `arch_review` event,
+   `reject` reopens the card with a reason and spawns one or more fine-grained fix cards.
+3. **Functional-group tests**: after a related set of cards (one functional unit) lands,
+   she dispatches module-level integration test cards.
+4. **Overall tests**: before release/delivery, separate cards for smoke, end-to-end,
+   regression, performance, compatibility/cross-platform, security, and docs/examples
+   consistency — each with an executable acceptance command.
+5. **Release**: only after every gate is green; a failure at any gate becomes fix cards
+   plus `after` links, never a silent retry.
+
+### Gate labels and release readiness
+
+The gate order is mechanical, not just prose. Two labels turn the board into a
+pipeline, and the supervisor refuses to dispatch a gate before the previous one is
+all green:
+
+| Tag | Cards | Dispatches when |
+| --- | --- | --- |
+| (none) | ordinary work cards | always |
+| `gate:group` | module / functional-group integration tests | every base card is `done` |
+| `gate:overall` | overall tests (smoke, e2e, regression, performance, compatibility, security, docs) | every `gate:group` card is `done` |
+
+A phase is "all green" only when every card in it is `done`: a `failed` or `claimed`
+card keeps the next gate closed, so the queen has to reopen/remove/fix it. This is a
+tag plus ordinary dependencies — the four card states are unchanged. Status exposes the
+computed `gate` per repository:
+
+```json
+"gate": { "phase": "base|group|overall|released|no-overall|unknown",
+          "base": { "total": 3, "done": 1, "outstanding": 2, "failed": 0 },
+          "group": { ... }, "overall": { ... },
+          "releaseReady": false, "reason": "waiting for 2 base card(s)" }
+```
+
+`releaseReady` is true only when an overall gate card exists and every gate is green —
+that is the "an overall gate passed" fact a release must be checked against. A repository
+with no `gate:overall` card reports `phase: "no-overall"` and cannot be released.
+
+### Interventions on stuck cards
+
+The queen acts, not just reports. `hive_intervene` performs one action **and** records a
+durable `queen_intervention { card, action, reason }` event:
+
+| Action | When | What happens |
+| --- | --- | --- |
+| `reopen` | the implementation path was wrong; the card itself is fine | reopens the card with the guidance in its `reason` — the next worker prompt opens with `## Queen guidance for this attempt`, so the diagnosis is the main guidance channel |
+| `split` | the card is too coarse | creates fine-grained cards (each needs `acceptance`), reopens the original with the new ids |
+| `reassign` | the role/implementation route is wrong | creates cards for another role, reopens the original |
+| `remove` | the card content has no value or repeats are meaningless | deletes the card, but records its title/state/scope in the event first — nothing disappears silently |
+| `rebuild` | title/scope/acceptance/dependencies were wrong | deletes and recreates it (new cards reference the old id in `reason`/`after`); allowed at most twice per card |
+| `pause` | the cause is environmental (missing external dependency) | pauses dispatch for the repository; status carries the reason |
+| `fail` | no solution exists | only confirms a card a worker already failed (the queen never changes a card state) and records why |
+| `guide` | a worker is live and a nudge helps | delivers the guidance message to that worker Session (optional path; the reopen reason remains the main channel) |
+| `escalate` | a human must decide | records the escalation; after more than **3** interventions on one card the runner also writes a `queen_escalation` event and raises the error-severity `queen-escalation` anomaly (the red flag) |
+
+Every action requires a reason with evidence. The last-run record and the events tail
+(`hive_events` / the panel's event list) show the intervention and, for a deletion, the
+removed card's summary.
+
+### Architecture review is audited
+
+A `done` card must carry an `arch_review` event. Every patrol checks the board; a done
+card with no review older than `archReviewGraceMs` (10 minutes) becomes an
+`arch-review-missing` anomaly, is logged as a warning and appears in the queen's pending
+digest. The queen reviews at the next patrol (batched) and records
+`hive_arch_review { card, verdict: pass|reject, findings[] }`; a reject reopens the card
+and spawns fine-grained fix cards.
+
+The same-class rule: a third occurrence of one problem (three rejected reviews of the same
+kind, three identical failures) is promoted to a convention — written to
+`docs/CONVENTIONS.md` / `AGENTS.md` / an ADR, not just remembered in the chat.
+
+### New configuration
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `patrolMs` | `300000` (5 min) | queen patrol period; a tick delivers only when something is pending |
+| `notifyQueen` | `true` | inject the digest into the registered queen Session; `false` = pending list only |
+| `anomalyDebounceMs` | `3000` | coalescing window before one digest is sent |
+| `anomalyMax` | `50` | bound on the undelivered anomaly queue |
+| `archReviewGraceMs` | `600000` (10 min) | grace before a done card without an `arch_review` event is flagged |
+| `rolesBin` | `null` | executable for `hive roles` (umbrella `@d86e/hive`); falls back to `hiveBin` |
+
 ## Requirements
 
 - DSH 0.2.2-rc.5 with the `desktop` or `web` profile — the version the plugin is
@@ -116,7 +259,7 @@ DSH 0.2.2-rc.5):
 <details>
 <summary>Manual profile edit (same result, only needed when the CLI is unavailable)</summary>
 
-While DSH Desktop is not running, add `"dsh-hive-runner": "^0.6.7"` to the profile's
+While DSH Desktop is not running, add `"dsh-hive-runner": "^0.7.0"` to the profile's
 `dependencies`, add `dsh-hive-runner` to `dsh.profile.bundles`, then
 `cd ~/.dsh/profiles/desktop && pnpm install`.
 

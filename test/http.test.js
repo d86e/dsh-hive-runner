@@ -239,3 +239,96 @@ test('route descriptor matches the Connection exact Fetch contract', () => {
   assert.equal(route.requestBody, 'buffered');
   assert.equal(typeof route.fetch, 'function');
 });
+
+/** An in-memory anomaly feed double for the route tests. */
+function memoryFeed() {
+  const items = [
+    { id: 'anomaly-1', kind: 'card-failed', repo: REPO, cardId: 'a-1', count: 1, deliveredAt: null },
+    { id: 'anomaly-2', kind: 'auto-paused', repo: REPO, cardId: null, count: 1, deliveredAt: null },
+  ];
+  return {
+    list({ pendingOnly } = {}) {
+      return items.filter((item) => !pendingOnly || item.deliveredAt === null);
+    },
+    pendingCount() {
+      return items.filter((item) => item.deliveredAt === null).length;
+    },
+    markDelivered(ids) {
+      let changed = 0;
+      for (const item of items) {
+        if (ids.includes(item.id) && item.deliveredAt === null) {
+          item.deliveredAt = '2026-12-04T00:00:00.000Z';
+          changed += 1;
+        }
+      }
+      return changed;
+    },
+  };
+}
+
+test('GET ?op=pending lists the undelivered queen anomalies', async () => {
+  const feed = memoryFeed();
+  const response = await handleHiveRunnerRequest(
+    new Request('http://127.0.0.1:59403' + HIVE_RUNNER_PATH + '?op=pending'),
+    makeSupervisor(),
+    feed,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.op, 'pending');
+  assert.equal(body.count, 2);
+  assert.equal(body.items.length, 2);
+  const all = await handleHiveRunnerRequest(
+    new Request('http://127.0.0.1:59403' + HIVE_RUNNER_PATH + '?op=pending&all=1'),
+    makeSupervisor(),
+    feed,
+  );
+  assert.equal((await all.json()).items.length, 2);
+});
+
+test('POST ?op=ack marks anomalies delivered', async () => {
+  const feed = memoryFeed();
+  const response = await handleHiveRunnerRequest(
+    new Request('http://127.0.0.1:59403' + HIVE_RUNNER_PATH + '?op=ack', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ['anomaly-1'] }),
+    }),
+    makeSupervisor(),
+    feed,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.changed, 1);
+  assert.equal(feed.pendingCount(), 1);
+
+  const getResponse = await handleHiveRunnerRequest(
+    new Request('http://127.0.0.1:59403' + HIVE_RUNNER_PATH + '?op=ack', { method: 'GET' }),
+    makeSupervisor(),
+    feed,
+  );
+  assert.equal(getResponse.status, 405);
+  const empty = await handleHiveRunnerRequest(
+    new Request('http://127.0.0.1:59403' + HIVE_RUNNER_PATH + '?op=ack', { method: 'POST', body: '{}' }),
+    makeSupervisor(),
+    feed,
+  );
+  assert.equal(empty.status, 400);
+  assert.equal((await empty.json()).error.code, 'hive/missing-ids');
+});
+
+test('the route passes the anomaly feed through', async () => {
+  const feed = memoryFeed();
+  const route = createHiveRunnerRoute(makeSupervisor(), { anomalies: feed });
+  const response = await route.fetch(new Request('http://127.0.0.1:59403' + HIVE_RUNNER_PATH + '?op=pending'));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).count, 2);
+  // Without a feed the op still answers cleanly with an empty list.
+  const bare = await createHiveRunnerRoute(makeSupervisor()).fetch(
+    new Request('http://127.0.0.1:59403' + HIVE_RUNNER_PATH + '?op=pending'),
+  );
+  const body = await bare.json();
+  assert.equal(body.items.length, 0);
+  assert.equal(body.count, 0);
+});

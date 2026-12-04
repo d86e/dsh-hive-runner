@@ -44,12 +44,41 @@ test('the supervisor, limits store and observability route are wired in the plug
   assert.match(http, /requestBody: 'buffered'/);
   assert.match(http, /op === 'limits'/);
   assert.match(http, /op === 'queen'/);
+  assert.match(http, /op === 'pending'/);
+  assert.match(http, /op === 'ack'/);
   assert.match(source, /queenSession/);
+});
+
+test('the queen coordination pipeline is wired in the plugin entry', () => {
+  const source = read('index.js');
+  // Anomaly feed -> digest -> message injection into the registered queen Session.
+  assert.match(source, /createAnomalyFeed\(/);
+  assert.match(source, /createQueenNotifier\(/);
+  assert.match(source, /createPatrol\(/);
+  assert.match(source, /onAnomaly: \(event\) => recordAnomaly\(event\)/);
+  assert.match(source, /pendingAnomalies: \(\) => anomalies\.pendingCount\(\)/);
+  assert.match(source, /onQueenSession:/);
+  // The queen's action surface: no claim/done, but ordering, remediation and review.
+  for (const tool of [
+    'hive_tasks',
+    'hive_arch_review',
+    'hive_events',
+    'hive_lesson_add',
+    'hive_recall',
+    'hive_roles',
+    'hive_supervisor_control',
+    'hive_anomalies',
+    'hive_intervene',
+  ]) {
+    assert.match(source, new RegExp("name: '" + tool + "'"), 'missing tool ' + tool);
+  }
+  // The patched timers are owned by the plugin fiber, never a bare global.
+  assert.match(source, /ctx\.effect\(\(\) => \{\s*supervisor\.start\(\);\s*patrol\.start\(\);/);
 });
 
 test('cordis.patch.yml documents the finite defaults for repos, interval, paused and role limits', () => {
   const patch = read('cordis.patch.yml');
-  for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:', 'roleConcurrency:', 'defaultRoleConcurrency:', 'capacityRetryMs:']) {
+  for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:', 'roleConcurrency:', 'defaultRoleConcurrency:', 'capacityRetryMs:', 'patrolMs:', 'notifyQueen:', 'anomalyDebounceMs:', 'anomalyMax:', 'rolesBin:', 'archReviewGraceMs:']) {
     assert.ok(patch.includes(key), 'missing ' + key);
   }
   assert.match(patch, /repos: \[\]/);
@@ -61,6 +90,9 @@ test('cordis.patch.yml documents the finite defaults for repos, interval, paused
   assert.match(patch, /roleConcurrency:\n\s+coder: 5\n\s+tester: 5/);
   assert.match(patch, /defaultRoleConcurrency: 5/);
   assert.match(patch, /capacityRetryMs: 2000/);
+  assert.match(patch, /patrolMs: 300000/);
+  assert.match(patch, /notifyQueen: true/);
+  assert.match(patch, /anomalyMax: 50/);
   assert.match(patch, /- id: hive-runner/);
   assert.match(patch, /name: dsh-hive-runner/);
 });

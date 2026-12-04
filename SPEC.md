@@ -1,6 +1,6 @@
 # dsh-hive-runner — protocol specification
 
-Status: 0.6.7, verified against DSH 0.2.2-rc.5.
+Status: 0.7.0, verified against DSH 0.2.2-rc.5.
 
 This document is normative for the host contract of the plugin. It is written for
 maintainers: user documentation is [README.md](README.md) and
@@ -22,9 +22,10 @@ notes are in [docs/DESIGN.md](docs/DESIGN.md).
 | Surface | Registration | Purpose |
 | --- | --- | --- |
 | `HiveSupervisor` | `ctx.provide('hiveSupervisor', supervisor)` | Resident scheduler service |
-| Timer | `ctx.effect(() => { supervisor.start(); return () => supervisor.stop() })` | Ticks while DSH runs, independent of browser tabs |
+| Timer | `ctx.effect(() => { supervisor.start(); patrol.start(); return () => { patrol.stop(); supervisor.stop() } })` | Ticks while DSH runs, independent of browser tabs |
 | Fetch route | `ctx.connection.fetch.register({ path: '/api/hive-runner', methods: ['GET','POST'], requestBody: 'buffered', fetch })` | Same-origin control and observability |
-| Tools | `ctx.tools.register(defineTool(...))` | `hive_run_round`, `hive_tasks_ready`, `hive_board`, `hive_supervisor_status` |
+| Queen notifier | `agent.followup(createUserMessage(...))` on the live registered queen Session | Delivers one anomaly digest; `steer`/`inject` fallbacks |
+| Tools | `ctx.tools.register(defineTool(...))` | See §7: round/board/tasks/arch-review/events/lessons/recall/roles/supervisor-control/anomalies |
 
 All shell work goes through `ctx.shell.resolve` + `ctx.shell.execute`; card workers are
 DSH subagents started with `ctx.subagents.startActivation`. The plugin never imports
@@ -57,6 +58,7 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "waiting": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
+  "pendingAnomalies": 0,
   "repos": [
     {
       "repo": "/abs/repo",
@@ -140,6 +142,17 @@ Body:
 - Response: `{ ok: true, op: "limits", repo: <repository status> }`.
 - Malformed values -> `400` `hive/invalid-role-limits`.
 
+### 3.4 `GET ?op=pending` / `POST ?op=ack`
+
+Pending queen anomalies (the digest queue). `GET ?op=pending[&all=1]` returns
+`{ ok: true, op: "pending", count, items: [{ id, kind, severity, repo, cardId, role,
+summary, detail, count, at, lastAt, deliveredAt }] }`; `all=1` includes already
+delivered entries. `POST ?op=ack { ids: [...] }` marks entries delivered and returns
+`{ ok: true, op: "ack", changed }`; a missing/empty `ids` array -> `400`
+`hive/missing-ids`, a non-POST -> `405`. Anomaly delivery itself does not use this
+route: the supervisor injects the digest into the queen Session and only falls back to
+the pending list when no live Session exists.
+
 ## 4. Per-repository limits
 
 Precedence for one role in one repository:
@@ -191,7 +204,20 @@ repository unless it is that default.
 | `hive_run_round` | `repo`, `ttl`, `agent` | Per-card results, role state and remaining queue |
 | `hive_tasks_ready` | `repo`, `role`, `limit` | Ready cards, best first |
 | `hive_board` | `repo` | Presence board |
-| `hive_supervisor_status` | - | Same data as `GET ?op=status` |
+| `hive_supervisor_status` | - | Same data as `GET ?op=status` (including `pendingAnomalies`) |
+| `hive_tasks` | `action` = `list`/`show`/`add`/`reopen`/`retry`/`rm` + card fields | Cards with a `lastRun` summary (output tail, heartbeat, overlaps); add/reopen/retry/rm return the changed card |
+| `hive_arch_review` | `repo`, `card`, `verdict: pass\|reject`, `findings[]`, `summary` | Appends an `arch_review` event; the card must be `done`; a `reject` needs at least one actionable finding |
+| `hive_events` | `repo`, `kind`, `task`, `limit` | Event-log tail, newest first |
+| `hive_lesson_add` | `repo`, `text`, `scope`, `evidence`, `status` | `hive lesson add` output |
+| `hive_recall` | `repo`, `query` | Applicable lessons |
+| `hive_roles` | `action` = `list`/`add`/`rm` + `name`, `adapter`, `model`, `prompt`, `description`, `force` | `hive roles` output |
+| `hive_supervisor_control` | `action` = `status`/`pause`/`resume`/`limits`, `repo`, `reason`, `roleLimits` | Supervisor/repository snapshot |
+| `hive_anomalies` | `action` = `list`/`ack`/`patrol`, `ids`, `all`, `limit` | Pending digest queue or one patrol result |
+| `hive_intervene` | `repo`, `action: reopen|split|reassign|pause|fail|guide|remove|rebuild|escalate`, `card`, `reason`, `cards[]`, `role`, `sessionId` | The intervention event, created cards, intervention count and escalation flag |
+
+The queen's tools never claim or finish a card: `hive-tasks claim`/`done` stay with the
+supervisor. `hive tasks rm` is forwarded without `--force`, so a claimed card is refused
+by the CLI instead of being deleted under a live worker.
 
 Tool-triggered rounds use the calling Session's sandbox policy; resident rounds use the
 deployment policy with the repository pinned as the workspace root.
@@ -278,6 +304,70 @@ Per card:
 The supervisor reads the Hive mode every round: in freeze mode only fix cards are
 dispatched, other ready cards stay on the board and are reported through `mode`,
 `frozenSkipped` and `lastSkipReason`.
+
+## 8.6 The queen coordination pipeline
+
+Two sources feed one digest:
+
+- **Event-driven** — `lib/round.js` emits `card-failed`, `card-timeout`,
+  `heartbeat-warn`, `worker-aborted`; `lib/supervisor.js` emits `round-failed`,
+  `auto-paused`, `environment-error`. The plugin pushes them into an in-memory
+  AnomalyFeed (`lib/anomalies.js`): entries coalesce per `(kind, repo, cardId)`
+  inside a ten-minute window and are bounded by `anomalyMax`.
+- **Patrol** — `lib/patrol.js` re-reads `supervisor.status()` every `patrolMs`
+  (default 5 minutes) and pushes `auto-paused`, `environment-error`, `heartbeat-warn`
+  (worker heartbeat `warn`) and `card-timeout` (worker past `timeoutAt`), so a missed
+  event is recovered even though only one digest is delivered.
+
+Delivery: card events schedule a debounced flush (`anomalyDebounceMs`, default 3 s); a
+flush renders `renderDigest(pending)` and calls the notifier
+(`lib/notify.js`), which resolves the live Agent for the registered queen Session and
+injects one user-role message:
+
+```js
+{ id: <uuid>, role: 'user', content: [{ type: 'text', text: digest }],
+  source: { kind: 'hive-runner' } }
+```
+
+`agent.followup(message)` is the primary path (ordinary next turn, wakes the driver);
+`agent.steer` and `agent.inject` are fallbacks for a future Agent surface. The session
+log only requires a non-empty string source kind and consumers fall through unknown
+producers, so a plugin-produced user message is valid without a DSH change. When no live
+Agent exists the digest is *not* marked delivered: it stays pending, is listed by
+`hive_anomalies`/`GET ?op=pending`, counted by `pendingAnomalies` in status, and is
+flushed by the next `setQueenSession` registration or patrol tick. A healthy swarm
+delivers nothing.
+
+## 8.7 Gates and release readiness
+
+Gate ordering is tag-based, never a new card state. `gate:group` cards dispatch only when
+every non-gate base card is `done`; `gate:overall` cards only when every `gate:group` card
+is `done`. A `failed` (or still `claimed`) card is not green and keeps the next gate
+closed. `lib/gates.js` computes `gatePhase(tasks)` -> `{ phase, base, group, overall,
+releaseReady, reason }` with `phase in base|group|overall|released|no-overall|unknown`.
+`releaseReady` requires at least one `gate:overall` card and every gate green;
+`no-overall` means the repository does not declare a release gate and cannot be released.
+The supervisor stores the latest phase on the repository entry (status `gate`) and filters
+both the resident round and `hive_run_round` through it. When the full board cannot be read
+(`unknown`) only non-gate cards dispatch; gate cards wait.
+
+## 8.8 Queen interventions
+
+`hive_intervene` performs one action and appends a durable
+`queen_intervention { card, action, reason }` event to `.hive/events.jsonl`:
+`reopen` (guidance in `card.reason`, which the next worker prompt renders as
+`## Queen guidance for this attempt`), `split`, `reassign`, `remove` (records
+`{ title, state, scope }` of the deleted card in the event — a deletion must never be
+silent), `rebuild` (remove + recreate with the old id referenced; at most twice per card),
+`pause` (supervisor pause), `fail` (only confirms a card already `failed`; the queen never
+transitions card states), `guide` (delivers a user-role message to a live worker Session
+via the Agent inbox; optional path) and `escalate`. Every action requires a reason. After
+more than three interventions on one card the runner appends a `queen_escalation` event and
+raises the error-severity `queen-escalation` anomaly (red flag for the human).
+
+The patrol also audits done cards for a missing `arch_review` event: past
+`archReviewGraceMs` (default 10 minutes) the card becomes an `arch-review-missing`
+anomaly (warning + pending digest entry).
 
 ## 9. Security invariants
 

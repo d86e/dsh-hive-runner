@@ -7,6 +7,60 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [0.7.0] - 2026-12-04
+
+The queen becomes a coordinator: the supervisor now feeds her the anomalies she has to
+act on, and the plugin gives her the tools to order, triage, review and govern the swarm
+without editing code or claiming cards.
+
+### Added
+
+- **Queen message injection.** Supervision events (`card-failed`, `card-timeout`,
+  `heartbeat-warn`, `worker-aborted`, `round-failed`, `auto-paused`,
+  `environment-error`) are coalesced into one digest and injected into the registered
+  queen Session through DSH's public Agent inbox
+  (`agent.followup({ id, role: 'user', content, source: { kind: 'hive-runner' } })`;
+  `steer`/`inject` fallbacks). A healthy swarm delivers nothing; when no queen Session is
+  live the digest stays in a pending list.
+- **Queen patrol.** `patrolMs` (default 5 minutes) re-reads the supervisor status and
+  reports auto-paused repositories, stalled heartbeats and workers past their deadline;
+  it delivers only when something is pending. `anomalyDebounceMs`/`anomalyMax` bound the
+  digest queue.
+- **Queen tool surface.** `hive_tasks` (list/show/add/reopen/retry/rm, with the last-run
+  record), `hive_arch_review`, `hive_events`, `hive_lesson_add`, `hive_recall`,
+  `hive_roles`, `hive_supervisor_control` (pause/resume/limits), `hive_anomalies`
+  (list/ack/patrol) and `hive_intervene`.
+- **Gate pipeline.** Cards tagged `gate:group` dispatch only when every base card is
+  done, `gate:overall` only when every group gate is done; status exposes
+  `gate.phase`/`releaseReady` and reports `no-overall` when a repository does not
+  declare a release gate. Manual `hive_run_round` obeys the same order.
+- **Architecture-review audit.** A done card without an `arch_review` event older than
+  `archReviewGraceMs` (default 10 minutes) becomes an `arch-review-missing` anomaly
+  (warning + pending digest).
+- **Interventions.** `hive_intervene` records `queen_intervention { card, action, reason }`
+  for reopen/split/reassign/pause/fail/guide/remove/rebuild/escalate; a deletion stores
+  the removed card's title/state/scope in the event, a rebuild is limited to two per card,
+  and more than three interventions on one stuck card write `queen_escalation` and raise
+  the red-flag anomaly.
+- New tools are allowlisted through fixed argv templates: `hive-tasks
+  list/add/reopen/retry/rm` (add via `--draft`), `hive lesson add`, `hive roles
+  list/add/rm` (umbrella `@d86e/hive`, `rolesBin`).
+
+### Changed
+
+- Reopen reasons are rendered at the top of the retried worker prompt as
+  `## Queen guidance for this attempt`.
+- Status adds `pendingAnomalies` and the per-repository `gate` snapshot; the HTTP route
+  adds `GET ?op=pending` and `POST ?op=ack`.
+- Commands never forward `--force` for the queen's `rm`.
+
+### Compatibility
+
+- DSH 0.2.2-rc.5: `Agent.followup/steer/inject` and the session-log source-kind rule are
+  the APIs used by the notifier. No DSH change is required.
+- Existing configurations keep working: without `listAll` the supervisor is `ungated`,
+  and `notifyQueen: false` leaves delivery in the pending list.
+
 ## [0.6.7] - 2026-12-04
 
 ### Fixed

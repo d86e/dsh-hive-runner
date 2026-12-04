@@ -1,6 +1,6 @@
 {
   "name": "dsh-hive-runner",
-  "version": "0.6.7",
+  "version": "0.7.0",
   "description": "DSH host plugin for Hive: a resident supervisor that runs one DSH subagent per ready task card, with per-role worker limits, pause/resume and Hive tools.",
   "type": "module",
   "main": "./index.js",

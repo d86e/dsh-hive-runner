@@ -528,3 +528,139 @@ test('setQueenSession rejects a blank session id', () => {
   assert.throws(() => h.supervisor.setQueenSession(''), /non-empty string/);
 });
 
+test('gate cards wait until the previous gate is all green', async () => {
+  const base = { ...card('base-1'), tags: [] };
+  const group = { ...card('group-1'), tags: ['gate:group'] };
+  const overall = { ...card('overall-1'), tags: ['gate:overall'] };
+  let tasks = [
+    { ...base, state: 'pending' },
+    { ...group, state: 'pending' },
+    { ...overall, state: 'pending' },
+  ];
+  const h = harness({
+    ready: { [REPO]: [base, group, overall] },
+    listAll: async () => tasks.map((task) => ({ ...task })),
+  });
+
+  await h.supervisor.tick();
+  assert.deepEqual(h.runCards.map((task) => task.id), ['base-1'], 'base work runs first');
+  assert.equal(h.status().gate.phase, 'base');
+  assert.equal(h.status().gate.releaseReady, false);
+
+  tasks = [
+    { ...base, state: 'done' },
+    { ...group, state: 'pending' },
+    { ...overall, state: 'pending' },
+  ];
+  h.advance(INTERVAL);
+  await h.supervisor.tick();
+  assert.deepEqual(h.runCards.map((task) => task.id), ['base-1', 'group-1'], 'group gate runs once base is green');
+  assert.equal(h.status().gate.phase, 'group');
+
+  tasks = [
+    { ...base, state: 'done' },
+    { ...group, state: 'done' },
+    { ...overall, state: 'pending' },
+  ];
+  h.advance(INTERVAL);
+  await h.supervisor.tick();
+  assert.deepEqual(h.runCards.map((task) => task.id), ['base-1', 'group-1', 'overall-1']);
+  assert.equal(h.status().gate.phase, 'overall');
+
+  tasks = [
+    { ...base, state: 'done' },
+    { ...group, state: 'done' },
+    { ...overall, state: 'done' },
+  ];
+  h.advance(INTERVAL);
+  await h.supervisor.tick();
+  assert.equal(h.status().gate.phase, 'released');
+  assert.equal(h.status().gate.releaseReady, true, 'release is allowed only after every gate is green');
+});
+
+test('a failed base card keeps the group gate closed', async () => {
+  const base = { ...card('base-1'), tags: [] };
+  const group = { ...card('group-1'), tags: ['gate:group'] };
+  const h = harness({
+    ready: { [REPO]: [group] },
+    listAll: async () => [
+      { ...base, state: 'failed' },
+      { ...group, state: 'pending' },
+    ],
+  });
+  await h.supervisor.tick();
+  assert.deepEqual(h.runCards, [], 'a failed base card blocks the next gate (not green)');
+  assert.equal(h.status().gate.phase, 'base');
+});
+
+test('a manual round filters ready cards through the same gate phase', async () => {
+  const group = { ...card('group-1'), tags: ['gate:group'] };
+  const h = harness({
+    listAll: async () => [
+      { ...card('base-1'), state: 'pending' },
+      { ...group, state: 'pending' },
+    ],
+  });
+  const result = await h.supervisor.filterDispatchable(REPO, [group], {});
+  assert.deepEqual(result.cards, []);
+  assert.equal(result.gate.phase, 'base');
+});
+
+test('round failures and auto-pause reach the anomaly sink', async () => {
+  const events = [];
+  const h = harness({
+    ready: { [REPO]: [card('a-1')] },
+    runCard: async () => {
+      throw new Error('boom');
+    },
+    maxConsecutiveFailures: 2,
+    onAnomaly: (event) => events.push(event),
+  });
+  await h.supervisor.tick();
+  // The first exception backs off exponentially; move the clock past it.
+  h.advance(10 * 60_000);
+  await h.supervisor.tick();
+  const kinds = events.map((event) => event.kind);
+  assert.ok(kinds.includes('round-failed'), 'a non-deferrable round error is an anomaly');
+  assert.ok(kinds.includes('auto-paused'), 'auto-pause is an anomaly');
+  assert.deepEqual(
+    [...new Set(events.filter((event) => event.kind === 'round-failed').map((event) => event.repo))],
+    [REPO],
+  );
+  assert.match(events.find((event) => event.kind === 'auto-paused').detail, /auto-paused after 2/);
+});
+
+test('status exposes the undelivered anomaly count and resumes by registering a queen session', async () => {
+  const h = harness({ pendingAnomalies: () => 3 });
+  const status = h.supervisor.status();
+  assert.equal(status.pendingAnomalies, 3);
+  // A broken pending provider must never break status.
+  const broken = new HiveSupervisor({
+    repos: [REPO],
+    queenSession: { sessionId: null },
+    intervalMs: INTERVAL,
+    idleBackoffMs: IDLE,
+    ...ROLE_DEFAULTS,
+    now: () => T0,
+    logger: false,
+    pendingAnomalies: () => {
+      throw new Error('boom');
+    },
+  });
+  assert.equal(broken.status().pendingAnomalies, 0);
+});
+
+test('registering a queen Session invokes the onQueenSession hook once', () => {
+  const sessions = [];
+  const h = harness({ queenSession: { sessionId: null }, onQueenSession: (id) => sessions.push(id) });
+  h.supervisor.setQueenSession('queen-1');
+  assert.deepEqual(sessions, ['queen-1']);
+  const failing = harness({
+    queenSession: { sessionId: null },
+    onQueenSession: () => {
+      throw new Error('boom');
+    },
+  });
+  assert.doesNotThrow(() => failing.supervisor.setQueenSession('queen-2'));
+});
+

@@ -9,9 +9,10 @@ not describe transport details.
 | Surface | Registration | Purpose |
 | --- | --- | --- |
 | `HiveSupervisor` | `ctx.provide('hiveSupervisor', supervisor)` | Resident scheduler service |
-| Timer | `ctx.effect(() => { supervisor.start(); return () => supervisor.stop(); })` | Ticks while DSH runs, independent of browser tabs |
+| Timer | `ctx.effect(() => { supervisor.start(); patrol.start(); return () => { patrol.stop(); supervisor.stop(); }; })` | Ticks + queen patrol while DSH runs, independent of browser tabs |
 | Fetch route | `ctx.connection.fetch.register({ path: '/api/hive-runner', methods: ['GET','POST'], requestBody: 'buffered', fetch })` | Same-origin control/observability |
-| Tools | `ctx.tools.register(defineTool(...))` | `hive_run_round`, `hive_tasks_ready`, `hive_board`, `hive_supervisor_status` |
+| Tools | `ctx.tools.register(defineTool(...))` | `hive_run_round`, `hive_tasks_ready`, `hive_board`, `hive_supervisor_status`, `hive_tasks`, `hive_arch_review`, `hive_events`, `hive_lesson_add`, `hive_recall`, `hive_roles`, `hive_supervisor_control`, `hive_anomalies` |
+| Queen notifier | `agent.followup(createUserMessage(...))` on the registered queen Session | One anomaly digest per flush; pending list when no live Session |
 
 All shell work goes through `ctx.shell.resolve` + `ctx.shell.execute`; card
 workers are DSH subagents via `ctx.subagents.startActivation`. No
@@ -21,6 +22,9 @@ workers are DSH subagents via `ctx.subagents.startActivation`. No
 
 Path: `/api/hive-runner`. JSON request/response. Unknown `op` → `400`;
 missing `repo` → `400`; unknown `repo` → `404`.
+
+Ops: `GET status`, `GET pending[&all=1]`, `POST ack {ids}`, `POST pause`,
+`POST resume`, `POST limits`, `POST queen`.
 
 ### `GET ?op=status`
 
@@ -196,17 +200,23 @@ consuming the failure budget.
 
 | File | Responsibility |
 | --- | --- |
-| `index.js` | Cordis plugin entry: config, limits store, supervisor service/timer, Fetch route, tools |
-| `lib/supervisor.js` | Repository registry + state machine + per-repo queue/backlog/roles; exposes `setRoleLimits` |
+| `index.js` | Cordis plugin entry: config, limits store, supervisor service/timers, Fetch route, queen tools, anomaly feed + notifier + patrol wiring |
+| `lib/supervisor.js` | Repository registry + state machine + per-repo queue/backlog/roles; emits supervision anomalies; exposes pause/resume/setRoleLimits/status (with pendingAnomalies) |
 | `lib/queue.js` | Live-only per-role worker pools, immediate slot refill, capacity requeue, per-role state callback |
-| `lib/round.js` | One card end to end: claim → announcement/timeout guard (`hive guard` overlaps) + lesson read (`hive recall`) → subagent activation → commit/acceptance verify → done/fail + last-run record |
-| `lib/runs.js` | `<repo>/.hive/runs/<cardId>.json` last-run records: path validation, 200-line/32-KiB output truncation, optional worker `sessionId`/`agentName`, advisory `overlaps`, `lessons` read summary, best-effort write |
+| `lib/round.js` | One card end to end: claim → announcement/timeout guard (`hive guard` overlaps) + lesson read (`hive recall`) → subagent activation → commit/acceptance verify → done/fail + last-run record; emits card anomalies |
+| `lib/runs.js` | `<repo>/.hive/runs/<cardId>.json` last-run records: path validation, 200-line/32-KiB output truncation, optional worker identity, advisory `overlaps`, `lessons` summary, best-effort write and `readRunRecord` for the queen |
+| `lib/anomalies.js` | Supervision anomaly feed: coalescing per (kind, repo, card), bounded queue, pending/delivered state, compact digest |
+| `lib/notify.js` | Queen message injection: resolve the live Agent for the registered Session and deliver one identified user-role message (followup/steer/inject) |
+| `lib/patrol.js` | 5-minute queen patrol: run the optional audit hook, scan supervisor status for auto-pause/environment/heartbeat/timeout anomalies, flush one digest, stay silent when healthy |
+| `lib/gates.js` | Gate pipeline: tag classification (~gate:group~, ~gate:overall~), phase computation (base -> group -> overall -> released/no-overall), release readiness and dispatch filtering |
+| `lib/audit.js` | Patrol audit: done cards without an ~arch_review~ event become ~arch-review-missing~ anomalies; more than three ~queen_intervention~ events on one stuck card write ~queen_escalation~ and raise the red-flag anomaly |
+| `lib/events.js` | `.hive/events.jsonl` append/read plus the `arch_review`, `queen_intervention` and `queen_escalation` event contracts |
 | `lib/limits.js` | `<repo>/.hive/limits.json` read/write/hot-reload and precedence helpers |
-| `lib/config.js` | Config defaults/validation, role map parsing, effective-limit helpers |
-| `lib/commands.js` | Allowlisted `hive-tasks` / `git` / acceptance commands with shell quoting |
+| `lib/config.js` | Config defaults/validation (`patrolMs`, `notifyQueen`, `anomaly*`, `rolesBin`), role map parsing, effective-limit helpers |
+| `lib/commands.js` | Allowlisted `hive-tasks` / `hive` / `git` / acceptance commands with shell quoting; queen verbs list/add/reopen/retry/rm/lesson/roles |
 | `lib/shell.js` | `ctx.shell.resolve/execute` adapter (sandbox policy per call) |
 | `lib/discover.js` | `refs/hive/v1` repository discovery |
-| `lib/http.js` | `/api/hive-runner` Fetch route (status/pause/resume/limits) |
+| `lib/http.js` | `/api/hive-runner` Fetch route (status/pending/ack/pause/resume/limits/queen) |
 
 ## 7. Security notes
 
@@ -220,8 +230,35 @@ consuming the failure budget.
 
 ## 8. Tests
 
-`node --test test/*.test.js`. Suites: supervisor state machine and limits
+`node --test test/*.test.js`. Suites: supervisor state machine, limits
 persistence/hot reload, live-only role queue, single-card round paths (announcement
-overlaps, lesson reads, timeouts), config,
-HTTP protocol (including `op=limits` validation), discovery, command allowlist,
-and an architecture guard (no child processes; README protocol hygiene).
+overlaps, lesson reads, timeouts, emitted anomalies), the anomaly feed/patrol/notifier
+pipeline, arch-review event log, config, HTTP protocol (including `op=limits` and
+`op=pending`/`op=ack` validation), discovery, the command allowlist (including the
+queen's task/role/lesson verbs), and an architecture guard (no child processes; README
+protocol hygiene).
+
+## 9. Queen coordination
+
+The runner treats the registered queen Session as a coordinator: it gets tools to
+order/split/triage cards, throttle the swarm, record architecture reviews and read
+lessons, and the supervisor feeds it anomalies. The design constraints:
+
+- **No board mutation from the supervisor for card decisions**: the supervisor runs
+  cards; the queen decides reopen/retry/add/rm/pause/limits. The two never claim the
+  same card.
+- **One digest, only on anomalies**: events coalesce and debounce; a healthy swarm
+  sends nothing. The patrol exists to catch what the event path missed, not to poll
+  the model.
+- **Delivery through the public Agent inbox** (DSH 0.2.2-rc.5): `followup` queues an
+  ordinary next turn and wakes the driver, `steer` targets the next step, `inject`
+  adds context without waking. The message is an identified user message with
+  `source.kind = "hive-runner"`; the session log validates any non-empty source kind,
+  so no new event type is introduced and replay stays safe.
+- **Pending fallback**: every undelivered entry stays in memory and is exposed by
+  `hive_anomalies` / `GET ?op=pending`; the next queen registration or patrol flushes
+  it. This is the documented degradation path when no Session is live.
+
+The queen must not edit code or commit: delivery is prompt-level coordination, and
+the `hive_arch_review` tool only appends an event. Hard enforcement would be a DSH
+`ctx.tools.restrict` decision outside this plugin.

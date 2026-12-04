@@ -4,32 +4,82 @@
  * Owns:
  *   - `HiveSupervisor`: a resident, repository-scoped scheduler (Cordis service +
  *     effect-owned timer) that keeps taking Hive cards while the Web UI is closed;
- *   - `GET /api/hive-runner?op=status`, `POST ?op=pause|resume`: observability and
- *     manual control over the same-origin Connection Fetch route;
- *   - four model-facing tools: run one round now, read ready cards, read the
- *     board, read supervisor status.
+ *   - the queen's tool surface: board, task cards (list/show/add/reopen/retry/rm),
+ *     lessons, roles, supervisor pause/resume/limits, anomaly digest and the
+ *     architecture-review gate;
+ *   - the anomaly pipeline: supervisor/runner supervision events -> coalesced
+ *     digest -> message injection into the registered queen Session, with a
+ *     pending list for the periods without a live queen;
+ *   - `GET|POST /api/hive-runner`: observability and manual control over the
+ *     same-origin Connection Fetch route.
  *
  * Everything the supervisor/tool does with a shell goes through `ctx.shell`
- * (allowlisted `hive-tasks ready|claim|show|done|fail`, fixed `git rev-parse
- * HEAD`, and a card's own acceptance command). This plugin never imports
- * `node:child_process`: direct spawning would bypass the sandbox, the session
- * sandbox policy, credential scrubbing, output caps and cancellation.
- * Card workers are DSH subagents (`ctx.subagents`), not child processes.
+ * (allowlisted hive/hive-tasks/git verbs and a card's own acceptance command).
+ * This plugin never imports `node:child_process`: direct spawning would bypass
+ * the sandbox, the session sandbox policy, credential scrubbing, output caps and
+ * cancellation. Card workers are DSH subagents (`ctx.subagents`), not processes.
  */
 import { defineTool } from '@deepseek-ai/dsh-tools';
 
 import { createCommands } from './lib/commands.js';
 import { normalizeRepoKey, resolveConfig } from './lib/config.js';
 import { discoverRepos } from './lib/discover.js';
+import {
+  appendArchReview,
+  appendEscalation,
+  appendIntervention,
+  ESCALATION_KIND,
+  escalatedCards,
+  INTERVENTION_ESCALATE_AFTER,
+  interventionCounts,
+  readEvents,
+  REBUILD_LIMIT,
+  rebuildCounts,
+} from './lib/events.js';
+import { createArchReviewAudit } from './lib/audit.js';
 import { createHiveRunnerRoute } from './lib/http.js';
 import { RepoLimits } from './lib/limits.js';
+import { createAnomalyFeed } from './lib/anomalies.js';
+import { createQueenNotifier, deliverToSession } from './lib/notify.js';
+import { createPatrol } from './lib/patrol.js';
 import { drainQueue } from './lib/queue.js';
 import { createRoundRunner } from './lib/round.js';
+import { readRunRecord } from './lib/runs.js';
 import { HiveSupervisor } from './lib/supervisor.js';
 
 export const name = 'hive-runner';
 /** Host services that must exist before the plugin loads. */
 export const inject = ['tools', 'shell', 'subagents'];
+
+/** Keep one tool result bounded; the run records on disk stay complete. */
+const RUN_OUTPUT_TAIL = 4000;
+
+/** A compact last-run view for failure triage (not the raw file). */
+function summarizeRun(record) {
+  if (record === null || typeof record !== 'object') return null;
+  const summary = {
+    status: record.status ?? null,
+    startedAt: record.startedAt ?? null,
+    endedAt: record.endedAt ?? null,
+    heartbeat: record.heartbeat ?? null,
+    sessionId: typeof record.sessionId === 'string' ? record.sessionId : null,
+  };
+  const output = typeof record.output === 'string' ? record.output : '';
+  if (output !== '') summary.output = output.length <= RUN_OUTPUT_TAIL ? output : output.slice(-RUN_OUTPUT_TAIL);
+  if (Array.isArray(record.overlaps) && record.overlaps.length > 0) summary.overlaps = record.overlaps;
+  if (record.lessons !== undefined) summary.lessons = record.lessons;
+  return summary;
+}
+
+/** Attach the last-run summary to a card, keeping the raw record on disk. */
+function withLastRun(repo, card) {
+  if (card === null || typeof card !== 'object' || typeof card.id !== 'string') return card;
+  return { ...card, lastRun: summarizeRun(readRunRecord(repo, card.id)) };
+}
+
+function jsonText(value) {
+  return JSON.stringify(value, null, 2);
+}
 
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx
@@ -59,6 +109,7 @@ export function apply(ctx, config = {}) {
     commands,
     limitFor: (repo, role) => limits.limitFor(repo, role),
     parentProvider: (explicit) => parentProviderImpl(explicit),
+    onAnomaly: (event) => recordAnomaly(event),
     log,
   });
   parentProviderImpl = async (explicit) => {
@@ -66,6 +117,30 @@ export function apply(ctx, config = {}) {
     const agent = sessionId === null ? undefined : ctx.get('agents')?.get?.(sessionId);
     return { agent, source: 'queen', sessionId };
   };
+
+  // Anomaly feed: supervision events for the queen, coalesced and delivered as
+  // one digest. `patrol` is assigned after the supervisor exists.
+  const anomalies = createAnomalyFeed({ max: resolved.anomalyMax });
+  /** @type {ReturnType<typeof createPatrol> | undefined} */
+  let patrol;
+  function recordAnomaly(event) {
+    try {
+      anomalies.push(event);
+    } catch (error) {
+      log('warn', 'anomaly push failed', error);
+      return;
+    }
+    if (patrol !== undefined && resolved.notifyQueen) patrol.scheduleFlush();
+  }
+  const notifier = createQueenNotifier({ ctx, queenSession, log });
+  // Done cards must carry an arch_review event; the patrol audits the board and
+  // turns a missing review into an arch-review-missing anomaly.
+  const archReviewAudit = createArchReviewAudit({
+    commands,
+    feed: anomalies,
+    graceMs: resolved.archReviewGraceMs,
+    log,
+  });
 
   const supervisor = new HiveSupervisor({
     repos: resolved.repos,
@@ -85,26 +160,63 @@ export function apply(ctx, config = {}) {
       ? () => discoverRepos({ roots: resolved.discoverRoots, depth: resolved.discoverDepth })
       : undefined,
     listReady: runner.listReady,
+    listAll: (repo, options = {}) => commands.list(repo, {}, options),
     runCard: runner.runCard,
     preflight: runner.preflight,
     activeRuns: (repo) => runner.activeRuns(repo),
     queenSession,
     readMode: (repo) => commands.mode(repo),
+    onAnomaly: (event) => recordAnomaly(event),
+    onQueenSession: () => {
+      if (patrol !== undefined) patrol.flushPending();
+    },
+    pendingAnomalies: () => anomalies.pendingCount(),
     logger: console,
     debug: resolved.debug,
   });
 
-  // Cordis service + effect-owned timer: the supervisor follows the plugin's
-  // lifecycle (host composition), not any browser tab.
+  patrol = createPatrol({
+    supervisor,
+    feed: anomalies,
+    notifier: resolved.notifyQueen ? notifier : undefined,
+    intervalMs: resolved.patrolMs,
+    debounceMs: resolved.anomalyDebounceMs,
+    // Every patrol also audits done cards for a missing architecture review.
+    inspect: async () => {
+      let repos = [];
+      try {
+        repos = supervisor.status().repos.map((entry) => entry.repo);
+      } catch {
+        return;
+      }
+      for (const repo of repos) {
+        try {
+          await archReviewAudit.audit(repo);
+        } catch (error) {
+          log('warn', 'arch review audit failed for ' + repo + ': ' + (error instanceof Error ? error.message : String(error)));
+        }
+      }
+    },
+    log,
+  });
+
+  // Cordis service + effect-owned timers: the supervisor and the queen patrol
+  // follow the plugin's lifecycle (host composition), not any browser tab.
   ctx.provide('hiveSupervisor', supervisor);
   ctx.effect(() => {
     supervisor.start();
-    return () => supervisor.stop();
+    patrol.start();
+    return () => {
+      patrol.stop();
+      supervisor.stop();
+    };
   });
 
   // Optional: the Web/desktop composition provides `connection`. In a headless
   // CLI composition without it the supervisor still runs and the tools work.
-  ctx.inject(['connection'], (scope) => scope.connection.fetch.register(createHiveRunnerRoute(supervisor)));
+  ctx.inject(['connection'], (scope) => scope.connection.fetch.register(
+    createHiveRunnerRoute(supervisor, { anomalies }),
+  ));
 
   if (resolved.debug) {
     console.info('[hive-runner] repositories:', resolved.repos.length, 'autoDiscover:', resolved.autoDiscover);
@@ -121,7 +233,23 @@ export function apply(ctx, config = {}) {
     );
   }
 
-  ctx.tools.register(defineTool({
+  /** Register one model-facing tool whose result is rendered as one text block. */
+  function registerTextTool({ name, description, parameters = {}, execute }) {
+    ctx.tools.register(defineTool({
+      name,
+      description,
+      parameters,
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+      execute,
+    }));
+  }
+
+  const repoParameter = {
+    type: 'string',
+    description: 'Repository path. Default: the configured cwd.',
+  };
+
+  registerTextTool({
     name: 'hive_run_round',
     description:
       'Run one Hive round now in one repository: fetch every ready card and run card workers bounded by the '
@@ -129,11 +257,10 @@ export function apply(ctx, config = {}) {
       + 'then record done or fail. DSH subagent capacity rejections stay queued and are retried, not dropped. '
       + 'Returns per-card results and per-role state as JSON. The resident supervisor runs these rounds on its own schedule.',
     parameters: {
-      repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
+      repo: repoParameter,
       ttl: { type: 'string', description: 'Claim TTL, for example 5m.' },
       agent: { type: 'string', description: 'Identity used for claims. Default: config.agent.' },
     },
-    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
       const signal = exec?.signal;
@@ -143,8 +270,11 @@ export function apply(ctx, config = {}) {
       }
       runner.preflight(repo);
       const cards = await runner.listReady(repo, { signal, session });
+      // The manual round obeys the same gate order as the resident supervisor.
+      const gateResult = await supervisor.filterDispatchable(repo, cards, { signal });
+      const dispatchable = gateResult.cards;
       const outcome = await drainQueue({
-        queue: cards.map((card) => ({ role: card.role, card, claimed: false })),
+        queue: dispatchable.map((card) => ({ role: card.role, card, claimed: false })),
         roleNames: limits.rolesFor(repo, cards.map((card) => card.role)),
         limitFor: (role) => limits.limitFor(repo, role),
         runCard: (item) => runner.runCard({
@@ -161,24 +291,24 @@ export function apply(ctx, config = {}) {
         signal,
       });
       if (outcome.error !== undefined) throw outcome.error;
-      return JSON.stringify({
+      return jsonText({
         repo,
+        gate: gateResult.gate,
         results: outcome.results,
         state: outcome.state,
         queued: outcome.queue.length,
-      }, null, 2);
+      });
     },
-  }));
+  });
 
-  ctx.tools.register(defineTool({
+  registerTextTool({
     name: 'hive_tasks_ready',
     description: 'List the Hive task cards that are ready right now in one repository, best first.',
     parameters: {
-      repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
+      repo: repoParameter,
       role: { type: 'string', description: 'Filter by Hive role, for example coder or tester.' },
       limit: { type: 'number', description: 'Maximum number of cards.' },
     },
-    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
       const cards = await commands.ready(repo, {
@@ -187,31 +317,459 @@ export function apply(ctx, config = {}) {
         signal: exec?.signal,
         session: exec?.agent?.session,
       });
-      return JSON.stringify(cards, null, 2);
+      return jsonText(cards);
     },
-  }));
+  });
 
-  ctx.tools.register(defineTool({
+  registerTextTool({
     name: 'hive_board',
     description: 'Show which agents are on the Hive board right now in one repository.',
-    parameters: {
-      repo: { type: 'string', description: 'Repository path. Default: the configured cwd.' },
-    },
-    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+    parameters: { repo: repoParameter },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
       const board = await commands.board(repo, { signal: exec?.signal, session: exec?.agent?.session });
-      return JSON.stringify(board, null, 2);
+      return jsonText(board);
     },
-  }));
+  });
 
-  ctx.tools.register(defineTool({
+  registerTextTool({
     name: 'hive_supervisor_status',
     description:
       'Show the resident Hive supervisor state: per-repository state (idle/running/backoff/paused), '
-      + 'last round time, last error, in-flight flag and pause reason. Same data as GET /api/hive-runner?op=status.',
+      + 'last round time, last error, in-flight workers, role limits, the pending queen anomaly count, '
+      + 'and the gate pipeline (phase base|group|overall|released, releaseReady, reason). '
+      + 'Same data as GET /api/hive-runner?op=status.',
     parameters: {},
-    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
-    execute: async () => JSON.stringify(supervisor.status(), null, 2),
-  }));
+    execute: async () => jsonText(supervisor.status()),
+  });
+
+  registerTextTool({
+    name: 'hive_tasks',
+    description:
+      'Manage Hive task cards without claiming them. action=list|show|add|reopen|retry|rm. '
+      + 'list/show return the card plus its last-run record (status, heartbeat, output tail, overlaps) for triage; '
+      + 'add creates a card (title required; acceptance required unless draft=true; scope, after, priority, tags, reviewOf optional); '
+      + 'reopen resets any card to pending with an attempt+1 and an optional reason; retry moves a failed card back to pending; '
+      + 'rm deletes a card (the CLI refuses a claimed card — reopen or wait for the claim to expire first). '
+      + 'The queen uses these for ordering, splitting and remediation; workers alone claim and finish cards.',
+    parameters: {
+      repo: repoParameter,
+      action: {
+        type: 'string',
+        enum: ['list', 'show', 'add', 'reopen', 'retry', 'rm'],
+        description: 'What to do. list/show read; add/reopen/retry/rm change the board.',
+      },
+      id: { type: 'string', description: 'Card id (show/reopen/retry/rm).' },
+      state: { type: 'string', enum: ['pending', 'claimed', 'done', 'failed'], description: 'list: state filter.' },
+      role: { type: 'string', description: 'list/add: role filter or role of the new card.' },
+      title: { type: 'string', description: 'add: card title (required).' },
+      goal: { type: 'string', description: 'add: goal of the card.' },
+      scope: { type: 'array', items: { type: 'string' }, description: 'add: paths or resource keys the card may touch.' },
+      after: { type: 'array', items: { type: 'string' }, description: 'add: card ids that must be done first.' },
+      priority: { type: 'number', description: 'add: higher runs first (-1000..1000).' },
+      tags: { type: 'array', items: { type: 'string' }, description: 'add: tags, e.g. fix, review.' },
+      acceptance: { type: 'string', description: 'add: shell command/assertion that proves the card (required by the queen contract).' },
+      reviewOf: { type: 'string', description: 'add: the card id this card reviews.' },
+      draft: { type: 'boolean', description: 'add: create a draft card (no acceptance needed, never dispatched, not counted as ready).' },
+      reason: { type: 'string', description: 'reopen: why the card is being sent back.' },
+    },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      const options = { signal: exec?.signal, session: exec?.agent?.session };
+      const action = String(args.action ?? '');
+      if (action === 'list') {
+        const cards = await commands.list(repo, { state: args.state, role: args.role }, options);
+        return jsonText(cards.map((card) => withLastRun(repo, card)));
+      }
+      if (action === 'show') {
+        if (typeof args.id !== 'string') throw new Error('hive_tasks show needs an id');
+        const card = await commands.show(repo, args.id, options);
+        if (card === null || card === undefined) throw new Error('no such card: ' + args.id);
+        return jsonText(withLastRun(repo, card));
+      }
+      if (action === 'add') {
+        const card = await commands.add(repo, {
+          title: args.title,
+          role: args.role,
+          scope: args.scope,
+          after: args.after,
+          priority: args.priority,
+          goal: args.goal,
+          acceptance: args.acceptance,
+          tags: args.tags,
+          reviewOf: args.reviewOf,
+          draft: args.draft,
+        }, options);
+        return jsonText({ ok: true, card });
+      }
+      if (action === 'reopen') {
+        if (typeof args.id !== 'string') throw new Error('hive_tasks reopen needs an id');
+        return jsonText({ ok: true, card: await commands.reopen(repo, args.id, { reason: args.reason }, options) });
+      }
+      if (action === 'retry') {
+        if (typeof args.id !== 'string') throw new Error('hive_tasks retry needs an id');
+        return jsonText({ ok: true, card: await commands.retry(repo, args.id, options) });
+      }
+      if (action === 'rm') {
+        if (typeof args.id !== 'string') throw new Error('hive_tasks rm needs an id');
+        return jsonText({ ok: true, deleted: args.id, output: await commands.remove(repo, args.id, options) });
+      }
+      throw new Error('hive_tasks action must be one of list, show, add, reopen, retry, rm');
+    },
+  });
+
+  registerTextTool({
+    name: 'hive_arch_review',
+    description:
+      'Record the queen architecture review of one accepted (done) card. Appends an arch_review event '
+      + '{ card, verdict, findings } to .hive/events.jsonl — never edits the card. '
+      + 'verdict=pass|reject; a reject needs at least one actionable finding naming the file and what to change. '
+      + 'On reject, do not delete the card: reopen it with a reason and add one or more fine-grained fix cards.',
+    parameters: {
+      repo: repoParameter,
+      card: { type: 'string', description: 'Card id being reviewed (must be done).' },
+      verdict: { type: 'string', enum: ['pass', 'reject'], description: 'Review verdict.' },
+      findings: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Actionable findings: which file/module and what to change. Required for reject.',
+      },
+      summary: { type: 'string', description: 'One-line summary of the review.' },
+    },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      if (typeof args.card !== 'string' || args.card.trim() === '') throw new Error('hive_arch_review needs card');
+      const card = await commands.show(repo, args.card.trim(), {
+        signal: exec?.signal,
+        session: exec?.agent?.session,
+      });
+      if (card === null || card === undefined) throw new Error('no such card: ' + args.card);
+      if (card.state !== 'done') {
+        throw new Error('architecture review runs after acceptance: card ' + card.id + ' is ' + card.state + ', not done');
+      }
+      const event = appendArchReview(repo, {
+        card: card.id,
+        verdict: args.verdict,
+        findings: args.findings,
+        summary: args.summary,
+      });
+      return jsonText({ ok: true, event });
+    },
+  });
+
+  registerTextTool({
+    name: 'hive_events',
+    description:
+      'Read the tail of .hive/events.jsonl (newest first), optionally filtered by kind or card. '
+      + 'Use kind=arch_review to see which accepted cards were reviewed and with what findings.',
+    parameters: {
+      repo: repoParameter,
+      kind: { type: 'string', description: 'Filter by event kind, for example arch_review.' },
+      task: { type: 'string', description: 'Filter by card id.' },
+      limit: { type: 'number', description: 'Maximum number of events (default 50).' },
+    },
+    execute: async (args = {}) => {
+      const repo = repoOf(args);
+      return jsonText(readEvents(repo, { kind: args.kind, task: args.task, limit: args.limit }));
+    },
+  });
+
+  registerTextTool({
+    name: 'hive_lesson_add',
+    description:
+      'Record one Hive lesson in the shared consensus memory (hive lesson add). '
+      + 'Write a lesson at the end of an episode; before planning, read them with hive_recall. '
+      + 'status=hypothesis|confirmed|superseded; scope is a path glob or resource key.',
+    parameters: {
+      repo: repoParameter,
+      text: { type: 'string', description: 'What was learned, in one or two sentences.' },
+      scope: { type: 'string', description: 'Path glob or scope key the lesson applies to (default *).' },
+      evidence: { type: 'string', description: 'A commit sha, card id, or command that proves it.' },
+      status: { type: 'string', enum: ['hypothesis', 'confirmed', 'superseded'], description: 'Lesson confidence.' },
+    },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      const output = await commands.lessonAdd(repo, {
+        text: args.text,
+        scope: args.scope,
+        evidence: args.evidence,
+        status: args.status,
+      }, { signal: exec?.signal, session: exec?.agent?.session });
+      return jsonText({ ok: true, output });
+    },
+  });
+
+  registerTextTool({
+    name: 'hive_recall',
+    description: 'Read the Hive lessons that apply to a path or query (hive recall --json).',
+    parameters: {
+      repo: repoParameter,
+      query: { type: 'string', description: 'Path, glob or free-text query.' },
+    },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      if (typeof args.query !== 'string' || args.query.trim() === '') throw new Error('hive_recall needs query');
+      return jsonText(await commands.recall(repo, args.query, {
+        signal: exec?.signal,
+        session: exec?.agent?.session,
+      }));
+    },
+  });
+
+  registerTextTool({
+    name: 'hive_roles',
+    description:
+      'Inspect or change Hive roles in .hive/roles.yaml: action=list|add|rm. '
+      + 'add validates the name and writes .hive/roles/<name>.md; force=true updates an existing role. '
+      + 'Role changes are configuration, not code — the queen may make them, but they are durable decisions worth a lesson.',
+    parameters: {
+      repo: repoParameter,
+      action: { type: 'string', enum: ['list', 'add', 'rm'], description: 'list | add | rm.' },
+      name: { type: 'string', description: 'Role name (add/rm), e.g. architect or reviewer.' },
+      adapter: { type: 'string', enum: ['dsh', 'claude', 'codex'], description: 'add: coding host.' },
+      model: { type: 'string', description: 'add: model id passed to the adapter.' },
+      prompt: { type: 'string', description: 'add: contract file path.' },
+      description: { type: 'string', description: 'add: replaces the ## Contract placeholder in the new role file.' },
+      force: { type: 'boolean', description: 'add: update an existing role and rewrite its contract.' },
+    },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      const options = { signal: exec?.signal, session: exec?.agent?.session };
+      const action = String(args.action ?? '');
+      if (action === 'list') return jsonText(await commands.rolesList(repo, options));
+      if (action === 'add') {
+        return jsonText({
+          ok: true,
+          output: await commands.rolesAdd(repo, {
+            name: args.name,
+            adapter: args.adapter,
+            model: args.model,
+            prompt: args.prompt,
+            description: args.description,
+            force: args.force,
+          }, options),
+        });
+      }
+      if (action === 'rm') {
+        if (typeof args.name !== 'string') throw new Error('hive_roles rm needs name');
+        return jsonText({ ok: true, output: await commands.rolesRemove(repo, args.name, options) });
+      }
+      throw new Error('hive_roles action must be list, add or rm');
+    },
+  });
+
+  registerTextTool({
+    name: 'hive_supervisor_control',
+    description:
+      'Control the resident Hive supervisor in one repository: action=status|pause|resume|limits. '
+      + 'pause/resume throttle dispatch for that repository; limits sets persisted per-role worker caps '
+      + '({ role: n }, 0 pauses the role) in <repo>/.hive/limits.json. The queen uses these instead of editing the board.',
+    parameters: {
+      repo: repoParameter,
+      action: { type: 'string', enum: ['status', 'pause', 'resume', 'limits'], description: 'status | pause | resume | limits.' },
+      reason: { type: 'string', description: 'pause: why dispatch is throttled.' },
+      roleLimits: {
+        type: 'object',
+        additionalProperties: { type: 'number' },
+        description: 'limits: role -> integer 0..999 (0 pauses the role).',
+      },
+    },
+    execute: async (args = {}) => {
+      const action = String(args.action ?? '');
+      if (action === 'status') return jsonText(supervisor.status());
+      const repo = repoOf(args);
+      const key = normalizeRepoKey(repo);
+      if (!supervisor.hasRepo(key)) throw new Error('unknown repository ' + JSON.stringify(key));
+      if (action === 'pause') return jsonText({ ok: true, repo: supervisor.pause(key, args.reason ?? 'paused by the queen') });
+      if (action === 'resume') return jsonText({ ok: true, repo: supervisor.resume(key) });
+      if (action === 'limits') {
+        const roleLimits = args.roleLimits;
+        if (roleLimits === null || typeof roleLimits !== 'object' || Array.isArray(roleLimits)) {
+          throw new Error('hive_supervisor_control limits needs roleLimits { role: n }');
+        }
+        return jsonText({ ok: true, repo: supervisor.setRoleLimits(key, roleLimits) });
+      }
+      throw new Error('hive_supervisor_control action must be status, pause, resume or limits');
+    },
+  });
+
+  registerTextTool({
+    name: 'hive_intervene',
+    description:
+      'Act on a stuck card and record the decision as a queen_intervention event { card, action, reason }. '
+      + 'action=reopen|split|reassign|pause|fail|guide|remove|rebuild|escalate. '
+      + 'reopen writes the guidance into the card reason, which the next worker prompt carries verbatim — the main guidance channel. '
+      + 'split/reassign create fine-grained cards from `cards` (each needs title + acceptance) and reopen the original with the new ids. '
+      + 'remove deletes a card whose content has no value, recording its title/state/scope in the event first — a deleted card never disappears silently. '
+      + 'rebuild deletes and recreates a card whose title/scope/acceptance/dependencies were wrong; the new cards reference the old id in reason/after and the old id is recorded in the event. '
+      + 'pause pauses dispatch for the repository (external dependency missing). fail only confirms a card a worker already failed (the queen never changes a card state). '
+      + 'guide delivers a guidance message to a live worker Session (see hive_tasks show lastRun.sessionId). escalate records that a human decision is needed. '
+      + 'A reason is mandatory. After more than ' + String(INTERVENTION_ESCALATE_AFTER) + ' interventions on one card the runner records a queen_escalation and raises the red-flag anomaly; a card may be rebuilt at most ' + String(REBUILD_LIMIT) + ' times.',
+    parameters: {
+      repo: repoParameter,
+      action: {
+        type: 'string',
+        enum: ['reopen', 'split', 'reassign', 'pause', 'fail', 'guide', 'remove', 'rebuild', 'escalate'],
+        description: 'What the queen decides to do.',
+      },
+      card: { type: 'string', description: 'The stuck card id.' },
+      reason: { type: 'string', description: 'Required: the diagnosis, the evidence, and the guidance for the next attempt or the decision.' },
+      cards: {
+        type: 'array',
+        items: { type: 'object', additionalProperties: true, description: 'New card: { title, acceptance, role?, scope?, after?, priority?, tags?, goal? }' },
+        description: 'split/reassign/rebuild: fine-grained replacement cards (acceptance required in each).',
+      },
+      role: { type: 'string', description: 'reassign: role for the replacement cards when a card does not name one.' },
+      sessionId: { type: 'string', description: 'guide: live worker Session id to deliver the guidance to.' },
+    },
+    execute: async (args = {}, exec) => {
+      const repo = repoOf(args);
+      const options = { signal: exec?.signal, session: exec?.agent?.session };
+      const action = String(args.action ?? '');
+      const cardId = typeof args.card === 'string' ? args.card.trim() : '';
+      if (cardId === '') throw new Error('hive_intervene needs card');
+      if (typeof args.reason !== 'string' || args.reason.trim() === '') {
+        throw new Error('hive_intervene needs reason: the diagnosis and the guidance');
+      }
+      const card = await commands.show(repo, cardId, options);
+      if (card === null || card === undefined) throw new Error('no such card: ' + cardId);
+      const eventsBefore = readEvents(repo, { limit: 500 });
+      const newCards = [];
+      let delivery;
+      let removed = null;
+      if (action === 'reopen') {
+        await commands.reopen(repo, cardId, { reason: args.reason }, options);
+      } else if (action === 'split' || action === 'reassign' || action === 'rebuild') {
+        if (action === 'rebuild' && (rebuildCounts(eventsBefore).get(cardId) ?? 0) >= REBUILD_LIMIT) {
+          throw new Error('card ' + cardId + ' was already rebuilt ' + String(REBUILD_LIMIT) + ' times; escalate it to a human decision instead');
+        }
+        if (!Array.isArray(args.cards) || args.cards.length === 0) {
+          throw new Error(action + ' needs cards: a non-empty array of { title, acceptance, ... }');
+        }
+        for (const draft of args.cards) {
+          if (draft === null || typeof draft !== 'object') throw new Error(action + ' cards must be objects');
+          const created = await commands.add(repo, {
+            title: draft.title,
+            role: draft.role ?? (action === 'reassign' ? args.role : undefined),
+            scope: draft.scope,
+            after: draft.after,
+            priority: draft.priority,
+            goal: draft.goal,
+            acceptance: draft.acceptance,
+            tags: draft.tags,
+          }, options);
+          if (created !== null && typeof created === 'object' && typeof created.id === 'string') newCards.push(created.id);
+        }
+        removed = { title: card.title, state: card.state, scope: card.scope };
+        if (action === 'rebuild') {
+          await commands.remove(repo, cardId, options);
+        } else {
+          await commands.reopen(repo, cardId, {
+            reason: args.reason + ' | replacement cards: ' + newCards.join(', '),
+          }, options);
+        }
+      } else if (action === 'remove') {
+        removed = { title: card.title, state: card.state, scope: card.scope };
+        await commands.remove(repo, cardId, options);
+      } else if (action === 'pause') {
+        const key = normalizeRepoKey(repo);
+        if (!supervisor.hasRepo(key)) throw new Error('unknown repository ' + JSON.stringify(key));
+        supervisor.pause(key, args.reason);
+      } else if (action === 'fail') {
+        if (card.state !== 'failed') {
+          throw new Error(
+            'hive_intervene fail only confirms a card a worker already failed; card ' + cardId + ' is ' + card.state
+            + ' (the queen never transitions card states)',
+          );
+        }
+      } else if (action === 'guide') {
+        if (typeof args.sessionId !== 'string' || args.sessionId === '') {
+          throw new Error('hive_intervene guide needs sessionId (see hive_tasks show lastRun.sessionId)');
+        }
+        delivery = deliverToSession({ ctx }, args.sessionId, '[hive queen guidance]' + NL + NL + args.reason, { prefer: 'steer' });
+        if (delivery.delivered !== true) {
+          throw new Error('cannot deliver guidance: ' + String(delivery.reason ?? 'unknown'));
+        }
+      } else if (action !== 'escalate') {
+        throw new Error('hive_intervene action must be reopen, split, reassign, pause, fail, guide, remove, rebuild or escalate');
+      }
+      const event = appendIntervention(repo, {
+        card: cardId,
+        action,
+        reason: args.reason,
+        newCards,
+        removed,
+        sessionId: args.sessionId,
+      });
+      const events = readEvents(repo, { limit: 500 });
+      const count = interventionCounts(events).get(cardId) ?? 1;
+      let escalated = false;
+      if (count > INTERVENTION_ESCALATE_AFTER && card.state !== 'done' && !escalatedCards(events).has(cardId)) {
+        try {
+          appendEscalation(repo, {
+            card: cardId,
+            reason: 'queen intervened ' + count + ' times without progress; needs a human decision (state ' + card.state + ')',
+            interventions: count,
+          });
+          escalated = true;
+        } catch (error) {
+          log('warn', 'escalation write failed: ' + (error instanceof Error ? error.message : String(error)));
+        }
+        if (escalated) {
+          anomalies.push({
+            kind: ESCALATION_KIND,
+            repo,
+            cardId,
+            role: typeof card.role === 'string' ? card.role : null,
+            summary: 'card needs a human decision',
+            detail: 'intervened ' + count + ' times: ' + args.reason,
+          });
+          if (resolved.notifyQueen) patrol.scheduleFlush();
+        }
+      }
+      return jsonText({
+        ok: true,
+        action,
+        card: cardId,
+        event,
+        newCards,
+        interventions: count,
+        escalated,
+        delivery: delivery ?? null,
+        ...(escalated
+          ? { message: 'This card needs a human decision: more than ' + String(INTERVENTION_ESCALATE_AFTER) + ' interventions without progress. Report it to the human.' }
+          : {}),
+      });
+    },
+  });
+  registerTextTool({
+    name: 'hive_anomalies',
+    description:
+      'Read or acknowledge the supervisor anomaly digest queue. action=list returns the pending items '
+      + '(kind, repo, card, detail, count, deliveredAt); action=ack marks ids delivered; '
+      + 'action=patrol runs one audit tick now (reports auto-paused repositories, stalled heartbeats, '
+      + 'workers past their deadline) and returns the delivery result. The supervisor injects the same digest '
+      + 'into the registered queen Session; entries stay pending while no queen Session is live.',
+    parameters: {
+      action: { type: 'string', enum: ['list', 'ack', 'patrol'], description: 'list | ack | patrol.' },
+      ids: { type: 'array', items: { type: 'string' }, description: 'ack: anomaly ids to mark delivered.' },
+      all: { type: 'boolean', description: 'list: include already delivered items.' },
+      limit: { type: 'number', description: 'list: maximum entries.' },
+    },
+    execute: async (args = {}) => {
+      const action = String(args.action ?? 'list');
+      if (action === 'list') {
+        return jsonText({
+          pending: anomalies.pendingCount(),
+          items: anomalies.list({ pendingOnly: args.all !== true, limit: args.limit }),
+        });
+      }
+      if (action === 'ack') {
+        if (!Array.isArray(args.ids) || args.ids.length === 0) throw new Error('hive_anomalies ack needs ids');
+        return jsonText({ ok: true, changed: anomalies.markDelivered(args.ids) });
+      }
+      if (action === 'patrol') return jsonText({ ok: true, ...(await patrol.patrol()) });
+      throw new Error('hive_anomalies action must be list, ack or patrol');
+    },
+  });
 }

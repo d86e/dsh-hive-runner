@@ -1058,3 +1058,79 @@ test('live status workers carry parentSource=queen while the card runs', async (
   await running;
 });
 
+// ── supervision anomalies ──────────────────────────────────────────────────
+
+test('a card timeout emits a card-timeout anomaly for the queen', async () => {
+  const repo = tempRunRepo();
+  try {
+    const events = [];
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx({ startResult: () => new Promise(() => {}) });
+    const runner = makeRunner({
+      ctx,
+      config: { ...baseConfig(), cardTimeoutMs: 20 },
+      commands,
+      onAnomaly: (event) => events.push(event),
+    });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'failed');
+    const kinds = events.map((event) => event.kind);
+    assert.ok(kinds.includes('card-timeout'), 'timeout is reported as an anomaly');
+    const timeout = events.find((event) => event.kind === 'card-timeout');
+    assert.equal(timeout.cardId, 'c1');
+    assert.equal(timeout.role, 'coder');
+    assert.equal(timeout.repo, repo);
+    assert.match(timeout.detail, /card timeout after 20ms/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a stalled heartbeat emits a heartbeat-warn anomaly', async () => {
+  const { commands } = makeCommands();
+  commands.head = async () => BEFORE;
+  const events = [];
+  const controller = new AbortController();
+  const { ctx } = makeCtx({
+    startResult: (request) => new Promise((resolve) => {
+      request.signal?.addEventListener('abort', () => resolve({ stopReason: 'aborted' }), { once: true });
+    }),
+  });
+  const runner = makeRunner({
+    ctx,
+    config: { ...baseConfig(), cardTimeoutMs: 60_000, heartbeatWarnMs: 20, heartbeatIntervalMs: 5 },
+    commands,
+    onAnomaly: (event) => events.push(event),
+  });
+  const running = runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' }, signal: controller.signal });
+  assert.ok(await waitForActive(runner, REPO));
+  await waitMs(60);
+  const warn = events.find((event) => event.kind === 'heartbeat-warn');
+  assert.ok(warn !== undefined, 'heartbeat warn is reported as an anomaly');
+  assert.equal(warn.cardId, 'c1');
+  assert.match(warn.detail, /no commit observed/);
+  controller.abort();
+  await running;
+});
+
+test('a failing anomaly sink never fails the card', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx({ startResult: () => new Promise(() => {}) });
+    const runner = makeRunner({
+      ctx,
+      config: { ...baseConfig(), cardTimeoutMs: 20 },
+      commands,
+      onAnomaly: () => {
+        throw new Error('sink down');
+      },
+    });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'failed', 'the card verdict is unchanged');
+    assert.match(result.reason, /card timeout/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
