@@ -45,6 +45,10 @@ iterations of the plugin before this repository was published.
   rules, the panel's agent-concurrency and resume controls, intervention/arch-review
   event shapes, the Node 22.19 floor and the current test count. No behaviour change.
 
+### Published
+
+- npm: `dsh-hive-runner@0.8.0` on 2026-12-04.
+
 ## [0.7.0] - 2026-12-04
 
 The queen becomes a coordinator: the supervisor now feeds her the anomalies she has to
