@@ -191,9 +191,10 @@ durable `queen_intervention { card, action, reason }` event:
 | `guide` | a worker is live and a nudge helps | delivers the guidance message to that worker Session (optional path; the reopen reason remains the main channel) |
 | `escalate` | a human must decide | records the escalation; after more than **3** interventions on one card the runner also writes a `queen_escalation` event and raises the error-severity `queen-escalation` anomaly (the red flag) |
 
-Every action requires a reason with evidence. The last-run record and the events tail
-(`hive_events` / the panel's event list) show the intervention and, for a deletion, the
-removed card's summary.
+Every action requires a reason with evidence. A reopen writes the guidance into the card's
+reason, so the panel's card drawer shows it and the next worker prompt opens with it; the
+events tail (`hive_events` / the panel's event list) shows every intervention and, for a
+deletion, the removed card's summary.
 
 ### Architecture review is audited
 

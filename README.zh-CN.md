@@ -136,8 +136,9 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
 | `guide` | worker 还活着、补一句有用 | 直接给该 worker 会话注入指导消息（可选路径；reopen reason 仍是主通道） |
 | `escalate` | 需要人类决策 | 记录升级；同一张卡被处置超过 **3** 次时，runner 还会写 `queen_escalation` 事件并抛出 error 级 `queen-escalation` 异常（红旗） |
 
-每个动作都必须带证据式 reason。最近一次执行记录与事件尾部（`hive_events` / 面板事件列表）
-都能看到处置记录，删除类事件还带被删卡摘要。
+每个动作都必须带证据式 reason。reopen 会把指导写进卡片的 reason，面板的卡片抽屉能看到它，
+下一次 worker prompt 也会以它开头；事件尾部（`hive_events` / 面板事件列表）能看到每次处置
+记录，删除类事件还带被删卡摘要。
 
 ### 架构复审会被审计
 
