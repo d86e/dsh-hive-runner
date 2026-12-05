@@ -25,6 +25,10 @@ iterations of the plugin before this repository was published.
   resolution for linked checkouts; 1.0.5 removes the peer that the host gate rejected, so
   0.6.0-1.0.4 could not become active in that runtime.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.5` on 2026-12-05.
+
 ## [1.0.4] - 2026-12-05
 
 ### Fixed
