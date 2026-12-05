@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.25] - 2026-12-06
+
+### Fixed
+
+- Rolls up the unpublished 1.0.23 and 1.0.24 fixes: pause aborts workers but keeps
+  claimed cards and their announcements (freezing orphan reclamation), resume
+  continues claimed cards from the interruption point without re-claiming, a worker
+  whose card disappears (deleted/superseded) is aborted immediately, `/queen off`
+  unregisters the queen idempotently, and event actors/bin resolution are hardened.
+
+### Tests
+
+- 304 tests pass.
 ## [1.0.24] - 2026-12-06
 
 ### Fixed
