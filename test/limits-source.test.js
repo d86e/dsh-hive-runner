@@ -200,3 +200,35 @@ test('an in-flight worker batch does not block coder cards from top-up dispatch'
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+test('restarting with a preset limits file never rewrites it and keeps the persisted caps', async () => {
+  const repo = tempRepo({ coder: 20, worker: 20 });
+  const file = path.join(repo, '.hive', 'limits.json');
+  const before = fs.readFileSync(file, 'utf8');
+  try {
+    const limits = new RepoLimits({ roleConcurrency: { coder: 1, worker: 1 }, defaultRoleConcurrency: 1 });
+    const supervisor = new HiveSupervisor({
+      repos: [repo],
+      roleConcurrency: { coder: 1, worker: 1 },
+      defaultRoleConcurrency: 1,
+      limits,
+      queenSession: { sessionId: 'queen-default' },
+      now: () => T0,
+      logger: false,
+      listReady: async () => [],
+      recoverOrphans: async () => ({ orphans: [], recovered: [], failed: [] }),
+      listAll: async () => [],
+      runCard: async () => ({ state: 'skipped' }),
+    });
+    await supervisor.tick();
+    assert.equal(fs.readFileSync(file, 'utf8'), before, 'startup tick must not rewrite limits.json');
+    const status = supervisor.status().repos[0];
+    assert.equal(status.roles.coder.limit, 20);
+    assert.equal(status.roles.worker.limit, 20);
+    assert.equal(status.roles.coder.source, 'limits.json');
+    assert.equal(status.roles.worker.source, 'limits.json');
+    assert.equal(limits.fileLimits(repo).coder, 20);
+    assert.equal(limits.fileLimits(repo).worker, 20);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
