@@ -19,6 +19,10 @@
  * the sandbox, the session sandbox policy, credential scrubbing, output caps and
  * cancellation. Card workers are DSH subagents (`ctx.subagents`), not processes.
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { defineTool } from '@deepseek-ai/dsh-tools';
 
 import { createCommands } from './lib/commands.js';
@@ -372,6 +376,10 @@ export function apply(ctx, config = {}) {
     notifier: resolved.notifyQueen ? notifier : undefined,
     intervalMs: resolved.patrolIntervalMs,
     debounceMs: resolved.anomalyDebounceMs,
+    // Persist delivered digest signatures so a restart does not re-send the
+    // same supervision digest; the file is host-level, not repository data.
+    statePath: path.join(os.homedir(), '.dsh', 'hive-runner', 'supervision-state.json'),
+    digestRateLimitMs: 10 * 60_000,
     // Every patrol also audits done cards for a missing architecture review.
     inspect: async () => {
       let repos = [];

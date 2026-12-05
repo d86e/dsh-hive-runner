@@ -24,6 +24,24 @@ iterations of the plugin before this repository was published.
 
 - npm: `dsh-hive-runner@1.0.25` on 2026-12-06.
 
+## [1.0.25] - 2026-12-06
+
+### Fixed
+
+- Supervision digest de-duplication: the stable anomaly-id-set hash is persisted
+  with `deliveredAt`; an unchanged set is acknowledged silently (never re-sent),
+  so restarting the plugin cannot replay old digests. A changed set is rate-limited
+  to one digest per repo per 10 minutes and new items wait for the next window.
+- `arch-review-missing` folds into one digest line with count and at most three
+  example cards; the digest stays bounded by the 50-entry pending cap.
+- Delivery remains ack-immediate (`deliveredAt` written after a successful send).
+
+### Tests
+
+- same-set no repeat and silent ack, changed-set rate limit + later flush, restart
+  persistence, arch-review folding with 3 examples, and 50-entry backlog cap;
+  309 tests pass.
+
 ## [1.0.24] - 2026-12-06
 
 ### Fixed

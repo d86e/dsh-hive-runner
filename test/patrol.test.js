@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-import { createAnomalyFeed } from '../lib/anomalies.js';
+import { createAnomalyFeed, renderDigest } from '../lib/anomalies.js';
 import { createPatrol } from '../lib/patrol.js';
 
 function fakeSupervisor(status) {
@@ -149,4 +152,110 @@ test('a paused repository keeps its anomaly digest pending', () => {
   assert.equal(delivered.length, 0);
   assert.equal(result.delivered, false);
   assert.equal(pending.length, 1);
+});
+function digestEntry(id, overrides = {}) {
+  return {
+    id,
+    kind: 'card-failed',
+    severity: 'warn',
+    repo: '/repos/alpha',
+    cardId: id,
+    role: 'coder',
+    summary: 'card failed',
+    detail: 'failed ' + id,
+    count: 1,
+    at: 0,
+    lastAt: 0,
+    deliveredAt: null,
+    ...overrides,
+  };
+}
+
+test('the same anomaly-id set is never delivered twice and is acked', () => {
+  let clock = 0;
+  const feed = createAnomalyFeed({ now: () => clock, coalesceMs: 0 });
+  const notifier = fakeNotifier();
+  const patrol = createPatrol({ feed, notifier, now: () => clock });
+  feed.push({ kind: 'card-failed', repo: '/repos/alpha', cardId: 'a-1', detail: 'boom' });
+  feed.push({ kind: 'card-timeout', repo: '/repos/alpha', cardId: 'a-2', detail: 'late' });
+  const first = patrol.flushPending();
+  assert.equal(first.delivered, true);
+  assert.equal(notifier.digests.length, 1);
+  assert.equal(feed.pendingCount(), 0);
+
+  clock += 1;
+  feed.push({ kind: 'card-failed', repo: '/repos/alpha', cardId: 'a-1', detail: 'boom' });
+  feed.push({ kind: 'card-timeout', repo: '/repos/alpha', cardId: 'a-2', detail: 'late' });
+  const second = patrol.flushPending();
+  assert.equal(second.delivered, false);
+  assert.equal(second.deduped, 2);
+  assert.equal(notifier.digests.length, 1, 'same set is not re-sent');
+  assert.equal(feed.pendingCount(), 0, 'duplicate entries are acknowledged');
+});
+
+test('a changed set is rate-limited to one digest per window and flushed after it', () => {
+  let clock = 0;
+  const feed = createAnomalyFeed({ now: () => clock, coalesceMs: 0 });
+  const notifier = fakeNotifier();
+  const patrol = createPatrol({ feed, notifier, now: () => clock, digestRateLimitMs: 10 * 60_000 });
+  feed.push({ kind: 'card-failed', repo: '/repos/alpha', cardId: 'a-1', detail: 'boom' });
+  assert.equal(patrol.flushPending().delivered, true);
+  feed.push({ kind: 'card-timeout', repo: '/repos/alpha', cardId: 'a-2', detail: 'late' });
+  const throttled = patrol.flushPending();
+  assert.equal(throttled.delivered, false);
+  assert.equal(throttled.reason, 'rate-limited');
+  assert.equal(feed.pendingCount(), 1, 'the new item waits instead of flooding');
+  clock += 10 * 60_000;
+  const delivered = patrol.flushPending();
+  assert.equal(delivered.delivered, true);
+  assert.equal(notifier.digests.length, 2);
+  assert.match(notifier.digests[1], /card-timeout/);
+});
+
+test('arch-review-missing folds into one line with at most three examples', () => {
+  const entries = Array.from({ length: 12 }, (_, index) => digestEntry('review-' + String(index), {
+    kind: 'arch-review-missing',
+    cardId: 'card-' + String(index),
+    summary: 'done card has no arch_review event',
+    detail: 'card card-' + String(index) + ' is done but was never reviewed',
+  }));
+  const digest = renderDigest(entries, { max: 10 });
+  assert.equal((digest.match(/- arch-review-missing/g) ?? []).length, 1, 'one folded line');
+  assert.match(digest, /arch-review-missing ×12: 12 done task\(s\) without arch_review/);
+  assert.match(digest, /card-0, card-1, card-2/);
+  assert.doesNotMatch(digest, /card-3/);
+});
+
+test('persisted delivery signatures prevent a restart from re-sending the digest', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-patrol-state-'));
+  const statePath = path.join(dir, 'state.json');
+  try {
+    const feed = createAnomalyFeed({ now: () => 0 });
+    const firstNotifier = fakeNotifier();
+    const firstPatrol = createPatrol({ feed, notifier: firstNotifier, now: () => 0, statePath });
+    feed.push({ kind: 'arch-review-missing', repo: '/repos/alpha', cardId: 'a-1', detail: 'unreviewed a-1' });
+    assert.equal(firstPatrol.flushPending().delivered, true);
+    assert.equal(fs.existsSync(statePath), true);
+
+    const restartedFeed = createAnomalyFeed({ now: () => 0 });
+    const restartedNotifier = fakeNotifier();
+    const restartedPatrol = createPatrol({ feed: restartedFeed, notifier: restartedNotifier, now: () => 0, statePath });
+    restartedFeed.push({ kind: 'arch-review-missing', repo: '/repos/alpha', cardId: 'a-1', detail: 'unreviewed a-1' });
+    const result = restartedPatrol.flushPending();
+    assert.equal(result.delivered, false);
+    assert.equal(restartedNotifier.digests.length, 0, 'no re-delivery after restart');
+    assert.equal(restartedFeed.pendingCount(), 0, 'the unchanged item is acknowledged');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('the pending backlog is capped and the digest summarizes overflow', () => {
+  const feed = createAnomalyFeed({ max: 50, now: () => 0, coalesceMs: 0 });
+  for (let index = 0; index < 60; index += 1) {
+    feed.push({ kind: 'card-failed', repo: '/repos/alpha', cardId: 'card-' + String(index), detail: 'failed' });
+  }
+  assert.equal(feed.pending().length, 50, 'pending entries stay capped');
+  const digest = renderDigest(feed.pending(), { max: 10 });
+  assert.match(digest, /more \(hive_anomalies lists all\)/);
+  assert.ok(digest.split('\n').length < 25, 'the digest stays bounded');
 });
