@@ -27,6 +27,10 @@ iterations of the plugin before this repository was published.
 - limits file role source, board-only task role in status, `worker=20` live up to 20,
   default fallback/source, and wake-on-new-card dispatch; 288 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.21` on 2026-12-05.
+
 ## [1.0.20] - 2026-12-05
 
 ### Fixed
