@@ -20,6 +20,10 @@ iterations of the plugin before this repository was published.
 ### Tests
 
 - 304 tests pass.
+### Published
+
+- npm: `dsh-hive-runner@1.0.25` on 2026-12-06.
+
 ## [1.0.24] - 2026-12-06
 
 ### Fixed
