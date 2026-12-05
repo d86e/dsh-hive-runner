@@ -22,6 +22,10 @@ iterations of the plugin before this repository was published.
 - marker write, restart still paused with no dispatch, resume clears marker;
   321 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.31` on 2026-12-06.
+
 ## [1.0.30] - 2026-12-06
 
 ### Removed
