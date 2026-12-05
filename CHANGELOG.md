@@ -23,6 +23,10 @@ iterations of the plugin before this repository was published.
 - `@d86e/hive-panel` and `dsh-hive-panel` do not import `@deepseek-ai/dsh-tools` and
   were not affected.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.4` on 2026-12-05.
+
 ## [1.0.3] - 2026-12-05
 
 ### Fixed
