@@ -12,7 +12,7 @@ const T0 = Date.parse('2026-12-05T12:00:00.000Z');
 const MIN = 60_000;
 const REPO = '/repo';
 
-function harness({ notifierLive = true, gate = { phase: 'group', releaseReady: false, reason: 'waiting for base' }, startedAt = T0 - 5_000, tasks, ready = [] } = {}) {
+function harness({ notifierLive = true, compact = false, gate = { phase: 'group', releaseReady: false, reason: 'waiting for base' }, startedAt = T0 - 5_000, tasks, ready = [] } = {}) {
   const messages = [];
   const loadCalls = [];
   let clock = T0;
@@ -38,6 +38,7 @@ function harness({ notifierLive = true, gate = { phase: 'group', releaseReady: f
     },
   };
   const controller = createCheckpointController({
+    compact,
     supervisor,
     loadBoard: async () => {
       loadCalls.push({ at: clock });
@@ -129,6 +130,7 @@ test('no-ready work while goals remain triggers after the idle window', async ()
   h.board.tasks = [{ id: 'a-1', state: 'pending', title: 'Blocked task' }];
   h.board.ready = [];
   const controller = createCheckpointController({
+    compact: false,
     supervisor: { status: () => ({ repos: [{ repo: REPO, gate: { phase: 'base', releaseReady: false } }] }) },
     loadBoard: async () => ({ tasks: h.board.tasks, ready: h.board.ready }),
     loadEvents: () => [],
@@ -182,6 +184,7 @@ test('a board read failure backs off for 15 seconds', async () => {
   let clock = T0;
   let calls = 0;
   const controller = createCheckpointController({
+    compact: false,
     supervisor: { status: () => ({ repos: [{ repo: REPO, gate: { phase: 'base', releaseReady: false } }] }) },
     loadBoard: async () => {
       calls += 1;
@@ -230,6 +233,7 @@ test('taskCheckpointStats and renderCheckpoint produce bounded, explicit output'
 test('a paused repository emits no checkpoint', async () => {
   const messages = [];
   const controller = createCheckpointController({
+    compact: false,
     supervisor: { status: () => ({ repos: [{ repo: REPO, paused: true, pausedBy: 'manual', gate: { phase: 'base', releaseReady: false } }] }) },
     loadBoard: async () => ({ tasks: [{ id: 'a-1', state: 'done', title: 'A done' }], ready: [] }),
     loadEvents: () => [],
@@ -240,4 +244,14 @@ test('a paused repository emits no checkpoint', async () => {
   await controller.tick();
   assert.equal(messages.length, 0);
   assert.equal(controller.pendingCount(), 0);
+});
+
+test('compact checkpoint delivery is a <=100-character status trigger', async () => {
+  const h = harness({ compact: true });
+  h.advance(5_000);
+  await h.controller.tick();
+  assert.equal(h.messages.length, 1);
+  assert.ok(h.messages[0].length <= 100, 'checkpoint is ' + h.messages[0].length + ' chars');
+  assert.match(h.messages[0], /hive_supervisor_status/);
+  assert.doesNotMatch(h.messages[0], /Tasks: done=/);
 });

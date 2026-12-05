@@ -346,6 +346,7 @@ export function apply(ctx, config = {}) {
     queenBoundary,
     queenTools: () => queenTools,
     bins: () => binStatus,
+    digestStats: () => (typeof patrol?.stats === 'function' ? patrol.stats() : null),
     crossRepoBlocked: () => crossRepoBlocked,
     archReview: (repo, review) => recordArchReviewHost(repo, review),
     pauseWorkers: (repo, reason) => runner.pauseWorkers(repo, reason),

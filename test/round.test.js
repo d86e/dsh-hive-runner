@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createRoundRunner, renderPrompt, RoundError } from '../lib/round.js';
+import { createRoundRunner, extractUsage, limitLessons, PROMPT_LIMITS, renderPrompt, RoundError } from '../lib/round.js';
 
 /** Most tests stub the merge-on-commit pre-commit check; hook tests use the real one. */
 function makeRunner(options) {
@@ -1401,4 +1401,81 @@ test('a resumed claimed card runs without claiming again and gets the continue p
   assert.equal(calls.filter(([name]) => name === 'claim').length, 0, 'resume reuses the claim');
   assert.match(starts[0].prompt[0].text, /Resumed after a supervisor pause/);
   assert.match(starts[0].prompt[0].text, /continue from the point where it stopped/);
+});
+
+
+test('worker prompt bounds lessons to 5/2KiB and the task description to 4KiB', () => {
+  const lessons = Array.from({ length: 8 }, (_, index) => ({
+    status: 'confirmed',
+    text: 'lesson-' + String(index) + ' ' + 'x'.repeat(200),
+  }));
+  assert.equal(limitLessons(lessons).length, 5);
+  const renderedLessons = limitLessons(lessons).reduce((bytes, lesson) => bytes + Buffer.byteLength('- [' + lesson.status + '] ' + lesson.text + '\n'), 0);
+  assert.ok(renderedLessons <= PROMPT_LIMITS.lessonBytes, 'lesson bytes ' + renderedLessons);
+  const prompt = renderPrompt({
+    id: 'c1',
+    title: 'Title',
+    role: 'coder',
+    goal: 'G'.repeat(10_000),
+    scope: [],
+    acceptance: '',
+    tasks: [{ id: 'other', title: 'whole tree must not leak' }],
+    events: [{ detail: 'event detail must not leak' }],
+  }, lessons);
+  assert.ok(Buffer.byteLength(prompt) < 12_000, 'prompt is bounded, got ' + Buffer.byteLength(prompt));
+  assert.equal((prompt.match(/lesson-/g) ?? []).length <= 5, true);
+  assert.ok(prompt.includes('…'), 'the long goal is truncated with a marker');
+  assert.equal(prompt.includes('whole tree must not leak'), false);
+  assert.equal(prompt.includes('event detail must not leak'), false);
+});
+
+test('run records expose provider token usage and prompt size', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands();
+    const { ctx } = makeCtx({
+      startResult: {
+        stopReason: 'completed',
+        output: [{ type: 'text', text: 'done' }],
+        usage: { prompt_tokens: 120, completion_tokens: 40, cached_tokens: 15 },
+        turns: 3,
+      },
+    });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.usage.promptTokens, 120);
+    assert.equal(stored.usage.completionTokens, 40);
+    assert.equal(stored.usage.cachedTokens, 15);
+    assert.equal(stored.usage.source, 'provider');
+    assert.equal(stored.turns, 3);
+    assert.ok(stored.promptChars > 0);
+    assert.ok(stored.promptBytes >= stored.promptChars);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('extractUsage falls back to prompt characters when no provider usage exists', () => {
+  const usage = extractUsage({ stopReason: 'completed', output: [] }, 'abcdef');
+  assert.equal(usage.promptChars, 6);
+  assert.equal(usage.promptBytes, 6);
+  assert.equal(usage.source, 'estimated');
+  assert.equal(usage.turns, 1);
+  assert.equal(usage.promptTokens, null);
+});
+
+test('a failed acceptance is verified once and fails the card without another worker turn', async () => {
+  const { commands, calls } = makeCommands({
+    acceptanceResult: { exitCode: 1, stdout: '', stderr: 'tests failed once' },
+    shown: { ...card('c1'), acceptance: 'npm test' },
+  });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+  assert.equal(result.state, 'failed');
+  assert.equal(starts.length, 1, 'one worker turn only');
+  assert.equal(calls.filter(([name]) => name === 'acceptance').length, 1, 'acceptance runs once');
+  assert.equal(calls.filter(([name]) => name === 'done').length, 0);
 });

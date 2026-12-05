@@ -51,7 +51,7 @@ test('the patrol turns auto-paused repositories, stalled heartbeats and overdue 
       },
     ],
   });
-  const patrol = createPatrol({ supervisor, feed, notifier, now: () => now });
+  const patrol = createPatrol({ supervisor, feed, notifier, now: () => now, compact: false });
   const result = await patrol.patrol();
   assert.equal(result.delivered, true);
   assert.equal(result.count, 3);
@@ -197,7 +197,7 @@ test('a changed set is rate-limited to one digest per window and flushed after i
   let clock = 0;
   const feed = createAnomalyFeed({ now: () => clock, coalesceMs: 0 });
   const notifier = fakeNotifier();
-  const patrol = createPatrol({ feed, notifier, now: () => clock, digestRateLimitMs: 10 * 60_000 });
+  const patrol = createPatrol({ feed, notifier, now: () => clock, digestRateLimitMs: 10 * 60_000, compact: false });
   feed.push({ kind: 'card-failed', repo: '/repos/alpha', cardId: 'a-1', detail: 'boom' });
   assert.equal(patrol.flushPending().delivered, true);
   feed.push({ kind: 'card-timeout', repo: '/repos/alpha', cardId: 'a-2', detail: 'late' });
@@ -258,4 +258,19 @@ test('the pending backlog is capped and the digest summarizes overflow', () => {
   const digest = renderDigest(feed.pending(), { max: 10 });
   assert.match(digest, /more \(hive_anomalies lists all\)/);
   assert.ok(digest.split('\n').length < 25, 'the digest stays bounded');
+});
+
+test('default digest delivery is a <=100-character trigger pointing at hive_anomalies', () => {
+  const feed = createAnomalyFeed({ now: () => 0, coalesceMs: 0 });
+  const notifier = fakeNotifier();
+  const patrol = createPatrol({ feed, notifier, now: () => 0 });
+  feed.push({ kind: 'card-failed', repo: '/repos/alpha', cardId: 'a-1', detail: 'very long detail '.repeat(50) });
+  const result = patrol.flushPending();
+  assert.equal(result.delivered, true);
+  assert.equal(notifier.digests.length, 1);
+  assert.ok(notifier.digests[0].length <= 100, 'digest is ' + notifier.digests[0].length + ' chars');
+  assert.match(notifier.digests[0], /hive_anomalies/);
+  assert.match(notifier.digests[0], /\/repos\/alpha/);
+  assert.equal(result.chars <= 100, true);
+  assert.equal(result.digestItems, 1);
 });

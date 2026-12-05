@@ -23,6 +23,29 @@ iterations of the plugin before this repository was published.
 - limits_changed attribution/args, requested-only roles, status last writer, empty
   map rejection, partial merge and atomic write; 316 tests pass.
 
+## [1.0.28] - 2026-12-06
+
+### Added
+
+- Token governance on worker runs: last-run records and active worker status carry
+  prompt chars/bytes, turns and provider token usage (prompt/completion/cached),
+  falling back to prompt size + turn count when the provider reports no usage.
+- Worker prompts are bounded: at most 5 lessons / 2 KiB, task description truncated
+  to 4 KiB, and the repeated consensus/commit contract compressed to a role summary.
+- Supervision digests and checkpoints are delivered as <=100-character triggers
+  pointing at `hive_anomalies`/`hive_supervisor_status`; detail stays behind the
+  tools. Status exposes `lastDigest` chars/items and per-run prompt/usage fields.
+
+### Fixed
+
+- A failed acceptance is verified once and the card fails immediately; no extra
+  worker turn.
+
+### Tests
+
+- prompt budgets/lesson caps, provider usage and fallback, one-shot acceptance,
+  short digest/checkpoint triggers; 322 tests pass.
+
 ### Published
 
 - npm: `dsh-hive-runner@1.0.26` on 2026-12-06.
