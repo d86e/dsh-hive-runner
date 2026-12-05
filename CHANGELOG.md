@@ -25,6 +25,10 @@ iterations of the plugin before this repository was published.
   list_agents) stay allowed. DSH has no mutability bit on a tool execution, so
   `QUEEN_MUTATING_TOOLS` is an explicit name list.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.8` on 2026-12-05.
+
 ## [1.0.7] - 2026-12-05
 
 ### Diagnostics
