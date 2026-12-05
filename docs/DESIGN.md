@@ -52,6 +52,7 @@ Response:
   "pendingAnomalies": 0,
   "repoCount": 1,
   "claimedButOrphaned": 0,
+  "workerSessionIds": ["worker-session-id"],
   "repos": [
     {
       "repo": "/abs/repo",
@@ -127,6 +128,12 @@ Response:
   `orphaned by supervisor restart`) before normal dispatch; `claimedButOrphaned`
   is the count found, `orphanRecovered` the count reopened. Claims owned by other
   agents are not touched. Top-level status aggregates the per-repo counts.
+- `workerSessionIds` — all live worker Session ids across repositories. The panel
+  reads this (or calls the `hiveSupervisor.isWorkerSession(sessionId)` /
+  `workerSessionIds()` service methods) to exempt worker conversations from queen
+  prompt injection and the queen tool guard. A local provider's child id is reserved
+  and placed in `activeRuns` before activation, so the just-activated window is
+  covered too.
 - `workers` — live agents in this repository: `cardId`, `role`, `agent`,
   `sessionId`, `agentName`, `startedAt`, `lastOutputAt`, `heartbeat`
   (`ok`/`warn`), `claimDeadline`, `timeoutAt`. The Session id is written into the
@@ -348,11 +355,14 @@ needed and is not implemented.
 - it also becomes a `queen-boundary-violation` anomaly, so the coalesced anomaly digest
   tells the queen to self-correct; `status` exposes `queenBoundaryViolations` and
   `lastQueenBoundaryViolation`;
-- it only vetoes **model-requested tool calls from the queen Session**. The
-  supervisor's swarm dispatch (`ctx.subagents.startActivation`) is a service call,
-  not a tool execution, so it bypasses `tools.guard` and keeps working from the same
-  queen Session; worker/child Sessions and their own subagent tools are unaffected
-  (PTC nested tool calls share the same pipeline and are covered by the predicate).
+- it only vetoes **model-requested tool calls from the queen Session**. Worker
+  Sessions are checked first and get **every tool back** (write/edit/bash/...) so a
+  card can actually run: the supervisor's `isWorkerSession(sessionId)` registry
+  (activeRuns, including a locally reserved child id before activation) is
+  authoritative; the Session header (`origin: "subagent"`, positive
+  `delegationDepth`, or `parentSession === queenSessionId`) is the restart/provider
+  fallback. The supervisor's swarm dispatch (`ctx.subagents.startActivation`) is a
+  service call, not a tool execution, so it bypasses `tools.guard` as well.
 
 Tests: `test/queen-boundary.test.js` covers all three delegation tools and the
 mutation tools (write/edit/bash/notebook/run_code denied; read/grep/web/hive allowed),

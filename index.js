@@ -197,6 +197,8 @@ export function apply(ctx, config = {}) {
     onViolation: recordQueenBoundaryViolation,
     onQueenDetected: registerDetectedQueen,
     resolveCwd: resolveQueenBoundaryCwd,
+    // Authoritative worker registry (activeRuns, incl. reserved child ids).
+    isWorkerSession: (sessionId) => supervisor.isWorkerSession(sessionId),
     log,
   })));
 

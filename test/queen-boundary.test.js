@@ -136,10 +136,11 @@ function queenRepo() {
   return repo;
 }
 
-function sessionExecution(name, { sessionId, cwd, events = [], origin, delegationDepth } = {}) {
+function sessionExecution(name, { sessionId, cwd, events = [], origin, delegationDepth, parentSession } = {}) {
   const header = { cwd };
   if (origin !== undefined) header.origin = origin;
   if (delegationDepth !== undefined) header.delegationDepth = delegationDepth;
+  if (parentSession !== undefined) header.parentSession = parentSession;
   return {
     name,
     arguments: {},
@@ -315,5 +316,52 @@ test('worker and unrelated Sessions may use mutation tools', () => {
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
     fs.rmSync(plain, { recursive: true, force: true });
+  }
+});
+test('the guard exempts registered worker Sessions from every tool class', () => {
+  const repo = queenRepo();
+  try {
+    const guard = createQueenBoundaryGuard({
+      queenSession: { sessionId: 'queen-session' },
+      isWorkerSession: (sessionId) => sessionId === 'worker-1',
+    });
+    for (const tool of ['write', 'edit', 'bash', 'apply_patch', 'subagent']) {
+      assert.equal(
+        guard(sessionExecution(tool, { sessionId: 'worker-1', cwd: repo })),
+        undefined,
+        'worker ' + tool + ' must be allowed',
+      );
+      assert.ok(
+        guard(sessionExecution(tool, { sessionId: 'queen-session', cwd: repo })) !== undefined,
+        'queen ' + tool + ' must still be denied',
+      );
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a worker Session survives a restart via origin/parentSession heuristics', () => {
+  const repo = queenRepo();
+  try {
+    const guard = createQueenBoundaryGuard({ queenSession: { sessionId: 'queen-session' } });
+    for (const tool of ['write', 'bash']) {
+      assert.equal(
+        guard(sessionExecution(tool, { sessionId: 'old-worker-origin', cwd: repo, origin: 'subagent' })),
+        undefined,
+        'origin=subagent worker must be allowed after restart',
+      );
+      assert.equal(
+        guard(sessionExecution(tool, { sessionId: 'old-worker-parent', cwd: repo, parentSession: 'queen-session' })),
+        undefined,
+        'parentSession=queen worker must be allowed after restart',
+      );
+      assert.ok(
+        guard(sessionExecution(tool, { sessionId: 'ordinary-chat', cwd: repo })) !== undefined,
+        'an ordinary Session is still the queen',
+      );
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 });

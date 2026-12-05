@@ -69,6 +69,10 @@
 智能体和 supervisor），也没有改代码或 commit 的工具；女王契约同样禁止改代码。任务元数据
 （add/reopen/retry/rm）、角色和经验属于协调状态，不是代码。
 
+worker 会话优先豁免：guard 先查 supervisor 的 `isWorkerSession(sessionId)`（activeRuns，含
+activation 前预留的 child id），再用 `parentSession === queenSessionId` 或 `origin: "subagent"`
+兜底，因此 worker 的 write/edit/bash 不会被当成女王越界，即使它的 cwd 是已初始化的仓库。
+
 ### supervisor 什么时候找女王
 
 runner 把监督事件——`card-failed`、`card-timeout`、`heartbeat-warn`、

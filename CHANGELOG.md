@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.11] - 2026-12-05
+
+### Fixed
+
+- Worker Sessions are no longer mistaken for the queen. The supervisor exposes
+  `isWorkerSession(sessionId)` / `workerSessionIds()` (backed by `activeRuns`, with
+  status top-level `workerSessionIds` for the panel); local providers reserve the
+  child Session id before activation and put it in `activeRuns`, closing the
+  just-activated window. The queen tool guard returns before any classification for
+  worker Sessions, with `origin: "subagent"`, positive `delegationDepth`, or
+  `parentSession === queenSessionId` as the restart/provider fallback, so a worker's
+  write/edit/bash and subagent tools keep working while the queen is still denied.
+
 ## [1.0.10] - 2026-12-05
 
 ### Fixed

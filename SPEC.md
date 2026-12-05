@@ -63,6 +63,7 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "pendingAnomalies": 0,
   "repoCount": 1,
   "claimedButOrphaned": 0,
+  "workerSessionIds": ["worker-session-id"],
   "repos": [
     {
       "repo": "/abs/repo",
@@ -132,6 +133,9 @@ wrong method -> `405` (`hive/method-not-allowed`).
   identity (not by another agent) and not backed by a live worker, then reopens them
   with reason `orphaned by supervisor restart`; the values are the detected and
   reopened counts and the recovery time. The top-level status aggregates the counts.
+- `workerSessionIds` — worker Session ids across repositories, also available via
+  `hiveSupervisor.isWorkerSession(sessionId)` / `workerSessionIds()`; the panel uses
+  this to keep worker conversations out of queen mode.
 - `workers` — the agents currently running in this repository, each with
   `cardId`, `role`, `agent`, `sessionId`, `agentName`, `parentSource` (`queen`),
   `startedAt`, `lastOutputAt`,
@@ -385,7 +389,12 @@ fails with `女王不改代码，请用 hive_tasks 建任务，执行交给 supe
 pushed as a `queen-boundary-violation` anomaly so the digest reaches the queen, and
 counted in status (`queenBoundaryViolations`, `lastQueenBoundaryViolation`). A cwd-
 recognized queen is also registered through `setQueenSession()` (idempotent) so the
-panel can display it. The guard sees model-requested tool executions only; supervisor dispatch through
+panel can display it. Worker Sessions are exempt from the whole boundary: the guard
+first asks `hiveSupervisor.isWorkerSession(sessionId)` (activeRuns, including the
+reserved child id before activation) and falls back to header lineage
+(`origin: "subagent"`, positive `delegationDepth`, or `parentSession === queenSessionId`),
+returning before any queen classification so write/edit/bash work normally. The guard
+sees model-requested tool executions only; supervisor dispatch through
 `ctx.subagents.startActivation` and a worker's own subagent calls do not pass through
 it, so the swarm and worker delegation keep working.
 

@@ -114,9 +114,13 @@ is a Hive-initialized repository (`.hive/roles/queen.md`), so it works without t
 panel; `/queen off` explicitly exempts that Session, and detection registers it
 idempotently so the panel can show it. Task
 metadata (add/reopen/retry/rm), roles and lessons are coordination state, not code.
-The veto covers only the queen's own tool calls: supervisor dispatch
-(`ctx.subagents.startActivation`) and a worker's own subagent calls are not tool
-calls and remain allowed.
+Worker Sessions are exempt first: the guard asks the supervisor's
+`isWorkerSession(sessionId)` registry (activeRuns, including a child id reserved
+before activation) and falls back to `parentSession === queenSessionId` or
+`origin: "subagent"`, so a card worker keeps write/edit/bash even when its cwd is
+the initialized repository. The veto covers only the queen's own tool calls;
+supervisor dispatch (`ctx.subagents.startActivation`) and a worker's own subagent
+calls are not tool calls and remain allowed.
 
 ### When the queen hears from the supervisor
 

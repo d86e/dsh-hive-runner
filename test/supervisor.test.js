@@ -797,3 +797,16 @@ test('a recoverOrphans failure backs off without dispatching or consuming failur
   assert.deepEqual(h.runCards, []);
   assert.equal(h.status().consecutiveFailures, 0);
 });
+test('supervisor exposes worker Session ids and detects worker Sessions', () => {
+  const h = harness({
+    activeRuns: () => [
+      { cardId: 'c1', sessionId: 'worker-1' },
+      { cardId: 'c2', sessionId: 'worker-2' },
+    ],
+  });
+  assert.equal(h.supervisor.isWorkerSession('worker-1'), true);
+  assert.equal(h.supervisor.isWorkerSession('not-a-worker'), false);
+  assert.deepEqual(h.supervisor.workerSessionIds().sort(), ['worker-1', 'worker-2']);
+  assert.deepEqual(h.supervisor.status().workerSessionIds.sort(), ['worker-1', 'worker-2']);
+  assert.deepEqual(h.status().workers.map((worker) => worker.sessionId), ['worker-1', 'worker-2']);
+});

@@ -1187,3 +1187,38 @@ test('recoverOrphans releases/reopens only this runner identity and skips active
   assert.equal(calls.some(([name]) => name === 'release'), true);
   assert.deepEqual(calls.find(([name]) => name === 'list')[2].state, 'claimed');
 });
+test('a reserved worker child id is visible in activeRuns before activation resolves', async () => {
+  const { commands } = makeCommands();
+  const { ctx } = makeCtx();
+  const subagents = ctx.get('subagents');
+  subagents.getProvider = () => ({ name: 'spawn', prepareContinuable() {} });
+  let releaseActivation;
+  const activationGate = new Promise((resolve) => { releaseActivation = resolve; });
+  const starts = [];
+  subagents.startActivation = async (request) => {
+    starts.push(request);
+    return activationGate;
+  };
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  const running = runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+  for (let attempt = 0; attempt < 100 && starts.length === 0; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  assert.equal(starts.length, 1);
+  const reserved = starts[0].childId;
+  assert.equal(typeof reserved, 'string');
+  assert.ok(reserved.length > 0);
+  const active = runner.activeRuns(REPO);
+  assert.equal(active.length, 1);
+  assert.equal(active[0].sessionId, reserved, 'the reserved worker id is already in activeRuns');
+
+  releaseActivation({
+    childId: reserved,
+    name: 'agent-1',
+    result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'done' }] }),
+    dispose: async () => {},
+  });
+  const result = await running;
+  assert.equal(result.state, 'done');
+});
