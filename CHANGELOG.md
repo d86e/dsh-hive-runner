@@ -27,6 +27,10 @@ iterations of the plugin before this repository was published.
   attribution `worker:coder`, supervisor-created service card and service event
   `actor: supervisor`; 281 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.20` on 2026-12-05.
+
 ## [1.0.19] - 2026-12-05
 
 ### Fixed
