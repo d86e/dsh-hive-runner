@@ -42,6 +42,10 @@ iterations of the plugin before this repository was published.
 - limits_changed attribution/args, requested-only roles, status last writer, empty
   map rejection, partial merge and atomic write; 316 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.29` on 2026-12-06.
+
 ## [1.0.28] - 2026-12-06
 
 ### Added
