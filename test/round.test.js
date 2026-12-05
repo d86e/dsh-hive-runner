@@ -37,6 +37,10 @@ function makeCommands(overrides = {}) {
         calls.push(['ready', repo, options]);
         return overrides.readyCards ?? [];
       },
+      async list(repo, options) {
+        calls.push(['list', repo, options]);
+        return overrides.claimedCards ?? [];
+      },
       async claim(repo, id, options) {
         calls.push(['claim', id, options]);
         return { exitCode: overrides.claimExit ?? 0, stdout: '', stderr: overrides.claimStderr ?? '' };
@@ -1159,7 +1163,7 @@ test('a failing anomaly sink never fails the card', async () => {
   }
 });
 
-test('recoverOrphans releases/reopens only this runner identity and skips active workers', async () => {
+test('recoverOrphans releases/reopens dead and foreign claims but skips active workers', async () => {
   const { commands, calls } = makeCommands();
   const claimed = [
     { id: 'c1', state: 'claimed', owner: 'dsh', scope: ['src/a.ts'] },
@@ -1180,14 +1184,14 @@ test('recoverOrphans releases/reopens only this runner identity and skips active
 
   const result = await runner.recoverOrphans(REPO, { activeCardIds: new Set(['c4']) });
 
-  assert.deepEqual(result.orphans, ['c1', 'c3']);
+  assert.deepEqual(result.orphans, ['c1', 'c3', 'c2'], 'foreign non-runner claims are released too');
   assert.deepEqual(result.recovered, ['c1', 'c3']);
   assert.deepEqual(result.failed, []);
   const released = calls.filter(([name]) => name === 'release').map(([, paths]) => paths);
-  assert.deepEqual(released, [['src/a.ts']], 'only the orphan with a scope releases announcements');
-  const reopened = calls.filter(([name]) => name === 'reopen').map(([, id, options]) => [id, options.reason]);
-  assert.deepEqual(reopened, [['c1', 'orphaned by supervisor restart'], ['c3', 'orphaned by supervisor restart']]);
-  assert.equal(calls.some(([name, id]) => name === 'reopen' && (id === 'c2' || id === 'c4')), false);
+  assert.deepEqual(released, [['src/a.ts'], ['src/b.ts']], 'own and foreign claims with scopes release announcements');
+  const reopened = calls.filter(([name]) => name === 'reopen').map(([, id]) => id);
+  assert.deepEqual(reopened, ['c1', 'c2', 'c3']);
+  assert.equal(calls.some(([name, id]) => name === 'reopen' && id === 'c4'), false);
   assert.equal(calls.some(([name]) => name === 'release'), true);
   assert.deepEqual(calls.find(([name]) => name === 'list')[2].state, 'claimed');
 });
@@ -1443,3 +1447,135 @@ test('a failed acceptance is verified once and fails the card without another wo
   assert.equal(calls.filter(([name]) => name === 'done').length, 0);
 });
 
+
+test('a committed task whose worker session is gone is finished by the supervisor', async () => {
+  const repo = tempRunRepo();
+  try {
+    fs.mkdirSync(path.join(repo, '.hive', 'runs'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.hive', 'runs', 'c1.json'), JSON.stringify({
+      cardId: 'c1',
+      status: 'running',
+      heartbeat: 'ok',
+      commit: 'deadbeefcafe',
+    }));
+    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], acceptance: '', claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({ claimedCards: [shown] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set() });
+    assert.deepEqual(result.done, ['c1']);
+    assert.equal(result.reopened.length, 0);
+    assert.ok(calls.some(([name, id, options]) => name === 'done' && id === 'c1' && options.sha === 'deadbeefcafe'));
+    assert.equal(calls.some(([name]) => name === 'claim'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a committed task with a failed acceptance is reopened instead of left running', async () => {
+  const repo = tempRunRepo();
+  try {
+    fs.mkdirSync(path.join(repo, '.hive', 'runs'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.hive', 'runs', 'c1.json'), JSON.stringify({ cardId: 'c1', commit: 'deadbeefcafe', status: 'running' }));
+    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], acceptance: 'npm test', claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({
+      claimedCards: [shown],
+      acceptanceResult: { exitCode: 1, stdout: '', stderr: 'red' },
+    });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set() });
+    assert.deepEqual(result.reopened, ['c1']);
+    assert.equal(result.done.length, 0);
+    assert.ok(calls.some(([name, id, options]) => name === 'reopen' && id === 'c1' && /worker session gone/.test(options.reason)));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('an expired claim is recovered even without a live worker', async () => {
+  const repo = tempRunRepo();
+  try {
+    const shown = { ...card('c1'), state: 'claimed', owner: 'other', scope: [], claimedUntil: '2020-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({ claimedCards: [shown] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set() });
+    assert.deepEqual(result.foreignReleased, ['c1'], 'a non-runner expired claim is released, not dispatched');
+    assert.deepEqual(result.reopened, []);
+    assert.ok(calls.some(([name, id]) => name === 'reopen' && id === 'c1'));
+    const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(events.at(-1).kind, 'foreign_claim_released');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('lead identity claims are released and recorded as an event', async () => {
+  const repo = tempRunRepo();
+  try {
+    const shown = { ...card('c1'), state: 'claimed', owner: 'lead', scope: ['src/a.js'], claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({ claimedCards: [shown] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set() });
+    assert.deepEqual(result.leadReleased, ['c1']);
+    assert.ok(calls.some(([name, id]) => name === 'reopen' && id === 'c1'));
+    const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(events.at(-1).kind, 'lead_claim_released');
+    assert.equal(events.at(-1).task, 'c1');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('paused claims survive unless expired or owned by lead', async () => {
+  const repo = tempRunRepo();
+  try {
+    const live = { ...card('live'), state: 'claimed', owner: 'dsh', scope: [], claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const expired = { ...card('old'), state: 'claimed', owner: 'dsh', scope: [], claimedUntil: '2020-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({ claimedCards: [live, expired] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set(), paused: true });
+    assert.deepEqual(result.reopened, ['old']);
+    assert.equal(result.reopened.includes('live'), false, 'the paused unexpired claim is kept for resume');
+    assert.equal(calls.some(([name, id]) => name === 'reopen' && id === 'live'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('expired own claims are recovered even while the repository is paused', async () => {
+  const repo = tempRunRepo();
+  try {
+    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], claimedUntil: '2020-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({ claimedCards: [shown] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set(), paused: true });
+    assert.deepEqual(result.reopened, ['c1']);
+    assert.ok(calls.some(([name, id, options]) => name === 'reopen' && id === 'c1' && /expired claim/.test(options.reason)));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a superseded claimed task is never completed from a stale run commit', async () => {
+  const repo = tempRunRepo();
+  try {
+    fs.mkdirSync(path.join(repo, '.hive', 'runs'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.hive', 'runs', 'c1.json'), JSON.stringify({ cardId: 'c1', commit: 'deadbeefcafe', status: 'running', heartbeat: 'ok' }));
+    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], acceptance: '', superseded: true, claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({ claimedCards: [shown] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set() });
+    assert.deepEqual(result.reopened, ['c1']);
+    assert.deepEqual(result.done, []);
+    assert.equal(calls.some(([name]) => name === 'done'), false);
+    assert.equal(calls.some(([name]) => name === 'acceptance'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

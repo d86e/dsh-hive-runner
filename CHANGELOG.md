@@ -7,6 +7,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.32] - 2026-12-06
+
+### Fixed
+
+- Claim reconciliation runs on every supervisor tick, independent of pause and
+  unrelated to run-record heartbeat. Dead workers whose run record has a commit are
+  acceptance-checked and recorded `done`; failures/uncommitted work are reopened.
+- Expired claims are released regardless of owner; non-runner owners (lead/queen
+  and any foreign identity) are released and audited with
+  `lead_claim_released`/`foreign_claim_released` events, never dispatched.
+- Pause only freezes reconciliation while paused; resume resets and immediately
+  re-reconciles. Paused claims remain for continuation.
+- Freeze is a full stop: both the full tick and top-up dispatch no cards, including
+  `fix`-tagged tasks (no fix exception).
+- Checkpoint delivery state is persisted in `<repo>/.hive/checkpoint-state.json`;
+  a restart does not re-send the same checkpoint signature.
+
+### Tests
+
+- per-tick dead-worker recovery, committed acceptance/done, foreign/expired claim
+  release, paused resume reconciliation, freeze/top-up stop, checkpoint restart
+  dedupe and heartbeat-not-liveness; 333 tests pass.
+
 ## [1.0.31] - 2026-12-06
 
 ### Fixed

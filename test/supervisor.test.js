@@ -478,11 +478,11 @@ test('freeze mode skips non-fix cards without failing or auto-pausing', async ()
   });
 
   await h.supervisor.tick();
-  assert.deepEqual(h.runCards.map((task) => task.id), ['c2']);
+  assert.deepEqual(h.runCards.map((task) => task.id), [], 'freeze is a full stop, including fix cards');
   const status = h.status();
   assert.equal(status.mode, 'freeze');
-  assert.equal(status.frozenSkipped, 1);
-  assert.match(status.lastSkipReason, /mode=freeze: skipped 1 non-fix card/);
+  assert.equal(status.frozenSkipped, 2);
+  assert.match(status.lastSkipReason, /mode=freeze: paused dispatch; skipped 2 card/);
   assert.equal(status.lastError, null);
   assert.equal(status.consecutiveFailures, 0);
   assert.equal(status.paused, false);
@@ -1071,4 +1071,118 @@ test('a paused repository persists .hive/paused.json across restart and never di
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('claim reconciliation runs for a paused repository too', async () => {
+  const calls = [];
+  const h = harness({
+    paused: [REPO],
+    listAll: async () => [],
+    reconcileClaims: async (repo, options) => {
+      calls.push({ repo, active: [...options.activeCardIds] });
+      return { checked: 1, done: [], reopened: ['c1'], leadReleased: [], failed: [] };
+    },
+  });
+  await h.supervisor.tick();
+  assert.equal(calls.length, 1, 'paused repositories still reconcile stale claims');
+  assert.equal(calls[0].repo, REPO);
+  assert.equal(h.status().paused, true);
+});
+
+test('top-up does not bypass freeze mode', async () => {
+  let mode = 'free';
+  let ready = [card('c1')];
+  const active = [];
+  const starts = [];
+  let release;
+  const supervisor = new HiveSupervisor({
+    repos: [REPO],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: 'queen-default' },
+    now: () => T0,
+    logger: false,
+    readMode: async () => ({ mode }),
+    listReady: async () => ready,
+    listAll: async () => ready,
+    activeRuns: () => active,
+    runCard: async ({ card: task }) => {
+      starts.push(task.id);
+      active.push({ cardId: task.id, role: task.role });
+      await new Promise((resolve) => { release = resolve; });
+      active.splice(0, active.length);
+      return { state: 'done' };
+    },
+  });
+  const first = supervisor.tick();
+  for (let attempt = 0; attempt < 100 && starts.length === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.deepEqual(starts, ['c1']);
+  mode = 'freeze';
+  ready = [...ready, card('c2')];
+  supervisor.wake(REPO);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(starts, ['c1'], 'freeze also stops the top-up path');
+  release();
+  await first;
+});
+
+test('resume immediately reconciles claims with resume semantics', async () => {
+  const calls = [];
+  const supervisor = new HiveSupervisor({
+    repos: [REPO],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: 'queen-default' },
+    claimAgent: 'dsh',
+    now: () => T0,
+    logger: false,
+    listReady: async () => [],
+    runCard: async () => ({ state: 'done' }),
+    reconcileClaims: async (repo, options) => { calls.push({ repo, options }); return { checked: 0, done: [], reopened: [], leadReleased: [], foreignReleased: [], failed: [] }; },
+  });
+  supervisor.pause(REPO, 'temporary');
+  supervisor.resume(REPO);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.paused, false);
+  assert.equal(calls[0].options.resume, true);
+});
+
+test('run-record heartbeat never counts as a live worker; only activeRuns does', () => {
+  const repo = tempRepo();
+  try {
+    fs.mkdirSync(path.join(repo, '.hive', 'runs'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.hive', 'runs', 'c1.json'), JSON.stringify({ cardId: 'c1', status: 'running', heartbeat: 'ok' }));
+    const supervisor = new HiveSupervisor({
+      repos: [repo],
+      ...ROLE_DEFAULTS,
+      queenSession: { sessionId: 'queen-default' },
+      activeRuns: () => [],
+      logger: false,
+      listReady: async () => [],
+      runCard: async () => ({ state: 'done' }),
+    });
+    assert.deepEqual(supervisor.status().repos[0].workers, [], 'terminal/run heartbeat is not liveness');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('claim reconciliation runs on every tick, not only the first', async () => {
+  let calls = 0;
+  const supervisor = new HiveSupervisor({
+    repos: [REPO],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: 'queen-default' },
+    now: () => T0,
+    logger: false,
+    listReady: async () => [],
+    listAll: async () => [],
+    runCard: async () => ({ state: 'done' }),
+    reconcileClaims: async () => {
+      calls += 1;
+      return { checked: 0, done: [], reopened: [], leadReleased: [], foreignReleased: [], failed: [] };
+    },
+  });
+  await supervisor.tick();
+  await supervisor.tick();
+  assert.equal(calls, 2, 'reconciliation is per-tick');
 });

@@ -336,6 +336,7 @@ export function apply(ctx, config = {}) {
     listReady: runner.listReady,
     listAll: (repo, options = {}) => commands.list(repo, {}, options),
     recoverOrphans: runner.recoverOrphans,
+    reconcileClaims: runner.reconcileClaims,
     runCard: runner.runCard,
     preflight: runner.preflight,
     activeRuns: (repo) => runner.activeRuns(repo),

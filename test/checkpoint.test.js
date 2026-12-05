@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import {
   CHECKPOINT_INSTRUCTION,
@@ -254,4 +257,32 @@ test('compact checkpoint delivery is a <=100-character status trigger', async ()
   assert.ok(h.messages[0].length <= 100, 'checkpoint is ' + h.messages[0].length + ' chars');
   assert.match(h.messages[0], /hive_supervisor_status/);
   assert.doesNotMatch(h.messages[0], /Tasks: done=/);
+});
+
+test('checkpoint state is persisted so a restart does not re-send the same checkpoint', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-checkpoint-state-'));
+  const messages = [];
+  let clock = Date.parse('2026-12-06T00:00:00.000Z');
+  const make = () => createCheckpointController({
+    compact: true,
+    supervisor: { status: () => ({ repos: [{ repo, gate: { phase: 'group', releaseReady: false } }] }) },
+    loadBoard: async () => ({ tasks: [{ id: 'a-1', state: 'done', title: 'A', doneAt: new Date(clock - 60_000).toISOString() }], ready: [] }),
+    loadEvents: () => [],
+    notifier: { deliver: (body) => { messages.push(body); return { delivered: true, via: 'followup' }; } },
+    now: () => clock,
+    startedAt: clock,
+  });
+  try {
+    const first = make();
+    clock += 6_000;
+    await first.tick();
+    assert.equal(messages.length, 1);
+    assert.ok(fs.existsSync(path.join(repo, '.hive', 'checkpoint-state.json')), 'checkpoint state is written in the repository');
+
+    const restarted = make();
+    await restarted.tick();
+    assert.equal(messages.length, 1, 'same signature after restart is not delivered again');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });

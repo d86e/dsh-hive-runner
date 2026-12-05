@@ -377,9 +377,10 @@ Per task:
    (default 5 min) is marked `heartbeat: "warn"` in status and the run record;
    heartbeat polling uses `heartbeatIntervalMs` (default 30 s).
 
-The supervisor reads the Hive mode every round: in freeze mode only fix tasks are
-dispatched, other ready tasks stay on the board and are reported through `mode`,
-`frozenSkipped` and `lastSkipReason`.
+The supervisor reads the Hive mode every round: freeze is a full stop for
+dispatched task work (including cards tagged `fix`), matching pause semantics; ready
+tasks stay on the board and are reported through `mode`, `frozenSkipped` and
+`lastSkipReason`.
 
 ## 8.6 The queen coordination pipeline
 
