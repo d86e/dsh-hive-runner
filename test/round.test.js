@@ -52,6 +52,7 @@ function makeCommands(overrides = {}) {
       },
       async done(repo, id, options) {
         calls.push(['done', id, options]);
+        if (overrides.doneError !== undefined) throw overrides.doneError;
         return { exitCode: 0 };
       },
       async reopen(repo, id, options) {
@@ -1168,9 +1169,9 @@ test('a failing anomaly sink never fails the card', async () => {
 test('recoverOrphans releases/reopens dead and foreign claims but skips active workers', async () => {
   const { commands, calls } = makeCommands();
   const claimed = [
-    { id: 'c1', state: 'claimed', owner: 'dsh', scope: ['src/a.ts'] },
+    { id: 'c1', state: 'claimed', owner: 'dsh', scope: ['src/a.ts'], claimedUntil: '2020-01-01T00:00:00.000Z' },
     { id: 'c2', state: 'claimed', owner: 'other', scope: ['src/b.ts'] },
-    { id: 'c3', state: 'claimed', owner: 'dsh', scope: [] },
+    { id: 'c3', state: 'claimed', owner: 'dsh', scope: [], claimedUntil: '2020-01-01T00:00:00.000Z' },
     { id: 'c4', state: 'claimed', owner: 'dsh', scope: ['src/d.ts'] },
   ];
   commands.list = async (repo, options) => {
@@ -1460,7 +1461,7 @@ test('a committed task whose worker session is gone is finished by the superviso
       heartbeat: 'ok',
       commit: 'deadbeefcafe',
     }));
-    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], acceptance: '', claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], acceptance: '', claimedUntil: '2020-01-01T00:00:00.000Z' };
     const { commands, calls } = makeCommands({ claimedCards: [shown] });
     const { ctx } = makeCtx();
     const runner = makeRunner({ ctx, config: baseConfig(), commands });
@@ -1479,7 +1480,7 @@ test('a committed task with a failed acceptance is reopened instead of left runn
   try {
     fs.mkdirSync(path.join(repo, '.hive', 'runs'), { recursive: true });
     fs.writeFileSync(path.join(repo, '.hive', 'runs', 'c1.json'), JSON.stringify({ cardId: 'c1', commit: 'deadbeefcafe', status: 'running' }));
-    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], acceptance: 'npm test', claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], acceptance: 'npm test', claimedUntil: '2020-01-01T00:00:00.000Z' };
     const { commands, calls } = makeCommands({
       claimedCards: [shown],
       acceptanceResult: { exitCode: 1, stdout: '', stderr: 'red' },
@@ -1489,7 +1490,7 @@ test('a committed task with a failed acceptance is reopened instead of left runn
     const result = await runner.reconcileClaims(repo, { activeCardIds: new Set() });
     assert.deepEqual(result.reopened, ['c1']);
     assert.equal(result.done.length, 0);
-    assert.ok(calls.some(([name, id, options]) => name === 'reopen' && id === 'c1' && /worker session gone/.test(options.reason)));
+    assert.ok(calls.some(([name, id, options]) => name === 'reopen' && id === 'c1' && /expired claim/.test(options.reason)));
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -1577,6 +1578,67 @@ test('a superseded claimed task is never completed from a stale run commit', asy
     assert.deepEqual(result.done, []);
     assert.equal(calls.some(([name]) => name === 'done'), false);
     assert.equal(calls.some(([name]) => name === 'acceptance'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('an active worker claim is never touched by reconciliation', async () => {
+  const repo = tempRunRepo();
+  try {
+    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({ claimedCards: [shown] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set(['c1']) });
+    assert.deepEqual(result.checked, 1);
+    assert.deepEqual(result.reopened, []);
+    assert.deepEqual(result.done, []);
+    assert.equal(calls.some(([name]) => name === 'reopen' || name === 'done'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a done claim conflict is explicit, evidence-bearing and deferrable', async () => {
+  const repo = tempRunRepo();
+  try {
+    const error = new Error('task pending, not claimed');
+    error.code = 'hive/command-failed';
+    const { commands } = makeCommands({ doneError: error });
+    const anomalies = [];
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands, onAnomaly: (event) => anomalies.push(event) });
+    await assert.rejects(
+      () => runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } }),
+      (failure) => {
+        assert.equal(failure.code, 'hive/done-claim-conflict');
+        assert.equal(failure.deferrable, true);
+        assert.match(failure.message, /task pending, not claimed/);
+        return true;
+      },
+    );
+    assert.ok(anomalies.some((event) => event.kind === 'done-claim-conflict'));
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.status, 'failed');
+    assert.equal(stored.conflict, true);
+    assert.match(stored.reason, /not claimed/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a valid non-expired claim from a live worker is not stolen just because activeRuns is empty', async () => {
+  const repo = tempRunRepo();
+  try {
+    const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], claimedUntil: '2999-01-01T00:00:00.000Z' };
+    const { commands, calls } = makeCommands({ claimedCards: [shown] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.reconcileClaims(repo, { activeCardIds: new Set() });
+    assert.deepEqual(result.reopened, []);
+    assert.deepEqual(result.done, []);
+    assert.equal(calls.some(([name]) => name === 'reopen' || name === 'done'), false);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

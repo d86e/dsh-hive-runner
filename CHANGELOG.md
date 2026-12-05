@@ -7,6 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.35] - 2026-12-06
+
+### Fixed
+
+- Claim reconciliation no longer steals a valid, non-expired lease just because
+  the local `activeRuns` view is empty: another runner process or an in-flight
+  worker may still own it. Expired leases and terminal run records are reconciled.
+- Queue and top-up launch reservations are included in the active-id set, closing
+  the claim→active-registration race.
+- A `hive-tasks done` lost-claim conflict is now an explicit, deferrable
+  `hive/done-claim-conflict` with run-record evidence; it does not consume the
+  auto-pause failure budget.
+- Auto-paused status exposes `resumeAvailable`/`autoPaused` so the panel can show
+  Resume instead of Pause.
+
+### Tests
+
+- valid lease not stolen without activeRuns, active queue/launch reservation,
+  done-claim conflict evidence, no auto-pause on conflict, auto-pause resume
+  status; 346 tests pass.
+
 ## [1.0.34] - 2026-12-06
 
 ### Fixed

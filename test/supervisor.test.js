@@ -267,6 +267,8 @@ test('three consecutive drain exceptions auto-pause the repository', async () =>
   assert.equal(attempts, 3);
   assert.equal(status.state, 'paused');
   assert.equal(status.pausedBy, 'auto');
+  assert.equal(status.resumeAvailable, true, 'auto-paused repositories expose resume in status');
+  assert.equal(status.autoPaused, true);
   assert.match(status.pausedReason, /auto-paused after 3 consecutive round failures/);
 
   h.advance(10 * IDLE);
@@ -1261,4 +1263,23 @@ test('a capacity rejection is retried by the next tick top-up', async () => {
   assert.equal(attempts.filter((id) => id === 'c2').length, 2, 'capacity rejection is retried');
   for (const release of releases) release();
   await first;
+});
+
+test('done claim conflicts are deferrable and never consume the auto-pause failure budget', async () => {
+  const conflict = new Error('done claim conflict: task pending, not claimed');
+  conflict.code = 'hive/done-claim-conflict';
+  conflict.deferrable = true;
+  const h = harness({
+    ready: { [REPO]: [card('c1')] },
+    runCard: async () => { throw conflict; },
+  });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await h.supervisor.tick();
+    h.advance(IDLE);
+  }
+  const status = h.status();
+  assert.equal(status.paused, false, 'deferrable done conflicts must not auto-pause');
+  assert.equal(status.consecutiveFailures, 0);
+  assert.equal(status.resumeAvailable, false);
+  assert.match(status.environmentError, /not claimed/);
 });
