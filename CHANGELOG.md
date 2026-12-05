@@ -28,6 +28,10 @@ iterations of the plugin before this repository was published.
   done-claim conflict evidence, no auto-pause on conflict, auto-pause resume
   status; 346 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.35` on 2026-12-06.
+
 ## [1.0.34] - 2026-12-06
 
 ### Fixed
