@@ -89,6 +89,17 @@ function jsonText(value) {
  * @param {Record<string, unknown>} [config]
  */
 export function apply(ctx, config = {}) {
+  try {
+    return applyInner(ctx, config);
+  } catch (error) {
+    try {
+      writeFileSync('/tmp/dsh-hive-runner-error.txt', String((error && error.stack) || error) + '\n');
+    } catch {}
+    throw error;
+  }
+}
+
+function applyInner(ctx, config = {}) {
   // Load probe: proves the host actually mounted this plugin. Removed once the
   // desktop profile load path is confirmed.
   try {
