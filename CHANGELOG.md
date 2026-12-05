@@ -17,6 +17,10 @@ iterations of the plugin before this repository was published.
   temporary diagnostic wrapper never swallowed them) and real runtime errors keep
   being logged through `console` / the plugin logger.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.9` on 2026-12-05.
+
 ## [1.0.8] - 2026-12-05
 
 ### Added
