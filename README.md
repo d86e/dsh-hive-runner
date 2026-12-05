@@ -169,7 +169,8 @@ flushed on the next patrol/registration.
 
 Long-running processes are agent work, not a human step. A repository can declare
 its services in `.hive/services.yaml` (`name`, `command`, `port`, optional 127.0.0.1
-`health`). A `service`-role card starts one with a detached
+`health`). A `service`-role card's worker prompt carries the declared start command;
+the worker starts it in the exact detached form
 `setsid nohup <command> >> .hive/services/<name>.log 2>&1 &` and records
 `.hive/services/<name>.json` (PID/port). The acceptance command is a local health
 check, so the card can be done while the service keeps running. The patrol reads the

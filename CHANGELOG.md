@@ -7,6 +7,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.18] - 2026-12-05
+
+### Fixed
+
+- Long-running guidance now points at agent work: `长驻服务用 service 任务声明
+  （.hive/services.yaml），由 worker 用 setsid/nohup 启动并由 supervisor 守护`.
+- Service-role worker prompts now carry the full start contract: the declared
+  command, `setsid nohup <command> >> .hive/services/<name>.log 2>&1 &`, the
+  `.hive/services/<name>.json` PID/port/health record, and the health-URL acceptance.
+  The runner loads `.hive/services.yaml` for service cards/tags and injects the real
+  declaration; the supervisor patrol probes and re-dispatches on outage.
+- `startService` creates `.hive/services/` before the shell opens the log redirect, so
+  the detached process starts reliably.
+
+### Tests
+
+- Real end-to-end service lifecycle: temp repo + services.yaml -> supervisor dispatches
+  a service card -> detached process listens -> worker returns and the service stays
+  alive -> kill -> patrol audit creates the restart card -> restart recovers the port.
+  Also verifies the service declaration reaches the round runner's worker prompt.
+  274 tests pass.
+
 ## [1.0.17] - 2026-12-05
 
 ### Added

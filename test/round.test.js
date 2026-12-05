@@ -1265,3 +1265,55 @@ test('parentProvider receives the repository so workers use that repo queen', as
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('service worker prompt carries the detached start, metadata and health contract', () => {
+  const prompt = renderPrompt({
+    id: 'svc-web',
+    title: 'Restart web',
+    role: 'service',
+    tags: ['service', 'service:web'],
+    acceptance: 'curl -sf http://127.0.0.1:5173/health >/dev/null',
+  }, [], null, {
+    name: 'web',
+    command: 'node server.js',
+    port: 5173,
+    health: 'http://127.0.0.1:5173/health',
+    startCommand: 'setsid nohup node server.js >> .hive/services/web.log 2>&1 &',
+  });
+  assert.match(prompt, /Long-running service contract/);
+  assert.match(prompt, /setsid nohup node server\.js/);
+  assert.match(prompt, /\.hive\/services\/web\.json/);
+  assert.match(prompt, /curl -sf http:\/\/127\.0\.0\.1:5173\/health/);
+  assert.match(prompt, /outlive this worker session/);
+});
+
+test('service card dispatch loads the declaration into the worker prompt', async () => {
+  const repo = tempRunRepo();
+  try {
+    fs.mkdirSync(path.join(repo, '.hive'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.hive', 'services.yaml'), [
+      'services:',
+      '  - name: web',
+      '    command: node server.js',
+      '    port: 5173',
+      '    health: http://127.0.0.1:5173/health',
+    ].join('\n'));
+    const shownCard = { id: 'svc-web', role: 'service', title: 'Restart web', tags: ['service', 'service:web'], acceptance: 'curl -sf http://127.0.0.1:5173/health >/dev/null' };
+    const { commands } = makeCommands({ shown: shownCard });
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({
+      repo,
+      card: shownCard,
+      parent: { id: 'caller' },
+    });
+    assert.equal(result.state, 'done');
+    const text = starts[0].prompt[0].text;
+    assert.match(text, /Long-running service contract/);
+    assert.match(text, /setsid nohup node server\.js/);
+    assert.match(text, /\.hive\/services\/web\.json/);
+    assert.match(text, /curl -sf http:\/\/127\.0\.0\.1:5173\/health/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
