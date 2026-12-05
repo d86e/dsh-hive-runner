@@ -16,6 +16,10 @@ iterations of the plugin before this repository was published.
   profile actually runs the plugin's `apply()` at all, separating a load/compatibility
   problem from a runtime behavior problem. No behavior, API or config change.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.6` on 2026-12-05.
+
 ## [1.0.5] - 2026-12-05
 
 ### Fixed
