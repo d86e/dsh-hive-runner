@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.2] - 2026-12-05
+
+### Tests
+
+- Integration test proving the queen tool guard is scoped to the queen's own tool calls:
+  a direct `subagent` tool call from the queen Session is denied while the supervisor
+  can still dispatch a worker from the same queen Session (`ctx.subagents.startActivation`
+  is a service call, not a tool call) and that worker Session can delegate again; the
+  guard invocation count proves the dispatch path bypasses the guard. 210 tests pass.
+
+### Documentation
+
+- README, SPEC and docs/DESIGN state the boundary explicitly: only the queen's own tool
+  calls are vetoed, never the swarm dispatch or a worker's subagent capability.
+
 ## [1.0.1] - 2026-12-05
 
 ### Added
