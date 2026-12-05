@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.5] - 2026-12-05
+
+### Fixed
+
+- **`@deepseek-ai/dsh-tools` is a plain dependency, not a peer.** The host's
+  compatibility gate compares a plugin's `peerDependencies` with the running DSH version
+  and disables mismatched plugins before mounting them. Under the DSH 0.2.0-rc.2 runtime
+  the peer declaration (pinned to `^0.2.2-rc.5` or written as `*`) made the gate emit
+  "disabling incompatible" and the plugin never loaded. The package now declares the tool
+  package in `dependencies` (`^0.2.2-rc.5`) and commits the lockfile; there is no peer
+  left for the gate to compare, and the entry import resolves from the plugin's own
+  `node_modules`.
+- Verified with a `--patch` probe: composing the runner's `cordis.patch.yml` over a
+  profile lists the `hive-runner` entry and prints no "disabling incompatible" line.
+- Historical note: this is the second half of the load fix. 1.0.4 fixed module
+  resolution for linked checkouts; 1.0.5 removes the peer that the host gate rejected, so
+  0.6.0-1.0.4 could not become active in that runtime.
+
 ## [1.0.4] - 2026-12-05
 
 ### Fixed

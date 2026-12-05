@@ -1,6 +1,6 @@
 {
   "name": "dsh-hive-runner",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "DSH host plugin for Hive: a resident supervisor that runs one DSH subagent per ready task card, with per-role worker limits, pause/resume and Hive tools.",
   "type": "module",
   "main": "./index.js",
@@ -55,5 +55,8 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.5"
   }
 }
