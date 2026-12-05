@@ -136,3 +136,17 @@ test('a supervisor whose status throws never breaks the patrol', async () => {
   const patrol = createPatrol({ supervisor: { status: () => { throw new Error('boom'); } }, feed });
   await assert.doesNotReject(() => patrol.patrol());
 });
+test('a paused repository keeps its anomaly digest pending', () => {
+  const pending = [{ id: 'a-1', kind: 'card-failed', repo: '/repos/alpha', summary: 'A failed' }];
+  const feed = { push() {}, pending: () => pending, markDelivered(ids) { for (const id of ids) { const i = pending.findIndex((e) => e.id === id); if (i >= 0) pending.splice(i, 1); } } };
+  const delivered = [];
+  const patrol = createPatrol({
+    supervisor: { status: () => ({ repos: [{ repo: '/repos/alpha', paused: true, pausedBy: 'manual' }] }) },
+    feed,
+    notifier: { deliver(body, repo) { delivered.push({ body, repo }); return { delivered: true }; } },
+  });
+  const result = patrol.flushPending();
+  assert.equal(delivered.length, 0);
+  assert.equal(result.delivered, false);
+  assert.equal(pending.length, 1);
+});

@@ -35,14 +35,19 @@ test('queen CLI actions use HIVE_AGENT=queen consistently', async () => {
   assert.match(requests.at(-1).command, /hive-tasks add/);
 });
 
-test('worker completion uses worker:<role> as the CLI actor', async () => {
+test('worker completion separates the claim identity from the event actor', async () => {
   const { commands: cmd, requests } = commands();
-  await cmd.done('/repo', 'card-1', { agent: 'worker:coder', sha: SHA, verdict: 'pass' });
-  assert.equal(requests.at(-1).env.HIVE_AGENT, 'worker:coder');
-  // The same identity is legal in a claim flag; it is not just an event label.
+  await cmd.done('/repo', 'card-1', { agent: 'dsh', eventActor: 'worker:coder', sha: SHA, verdict: 'pass' });
+  assert.equal(requests.at(-1).env.HIVE_AGENT, 'dsh');
+  assert.equal(requests.at(-1).env.HIVE_EVENT_ACTOR, 'worker:coder');
+  // The claim flag/owner keeps the runner identity; the event actor is separate.
+  await cmd.claim('/repo', 'card-1', { agent: 'dsh', eventActor: 'worker:coder', instance: 'card-1', ttl: '5m' });
+  assert.equal(requests.at(-1).env.HIVE_AGENT, 'dsh');
+  assert.equal(requests.at(-1).env.HIVE_EVENT_ACTOR, 'worker:coder');
+  assert.match(requests.at(-1).command, /--agent 'dsh'/);
   assert.equal(
-    buildCommand('claim', { id: 'card-1', agent: 'worker:coder', ttl: '5m' }),
-    "hive-tasks claim 'card-1' --agent 'worker:coder' --ttl '5m'",
+    buildCommand('claim', { id: 'card-1', agent: 'dsh', ttl: '5m' }),
+    "hive-tasks claim 'card-1' --agent 'dsh' --ttl '5m'",
   );
 });
 

@@ -50,6 +50,10 @@ function makeCommands(overrides = {}) {
         calls.push(['done', id, options]);
         return { exitCode: 0 };
       },
+      async reopen(repo, id, options) {
+        calls.push(['reopen', id, options]);
+        return { exitCode: 0 };
+      },
       async fail(repo, id, options) {
         calls.push(['fail', id, options]);
         return { exitCode: 0 };
@@ -1326,8 +1330,64 @@ test('worker completion CLI calls are attributed to worker:<role>', async () => 
   assert.equal(result.state, 'done');
   const done = calls.find(([name]) => name === 'done');
   assert.ok(done !== undefined);
-  assert.equal(done[2].agent, 'worker:coder');
+  assert.equal(done[2].agent, 'dsh');
+  assert.equal(done[2].eventActor, 'worker:coder');
   // Claim identity stays the runner identity so restart recovery still matches.
   const claim = calls.find(([name]) => name === 'claim');
   assert.equal(claim[2].agent, 'dsh');
+  assert.equal(claim[2].eventActor, 'worker:coder');
+});
+
+test('worker claim/guard/release events use worker:<role> while the owner stays the runner identity', async () => {
+  const repo = tempRunRepo();
+  try {
+    const shown = { id: 'c1', role: 'coder', title: 'Scoped change', scope: ['src/a.ts'], acceptance: '' };
+    const { commands, calls } = makeCommands({ shown });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: shown, parent: { id: 'caller' } });
+    assert.equal(result.state, 'done');
+    const claim = calls.find(([name]) => name === 'claim');
+    assert.equal(claim[2].agent, 'dsh');
+    assert.equal(claim[2].eventActor, 'worker:coder');
+    const guard = calls.find(([name]) => name === 'guard');
+    assert.equal(guard[2].agent, 'dsh');
+    assert.equal(guard[2].eventActor, 'worker:coder');
+    const release = calls.find(([name]) => name === 'release');
+    assert.equal(release[2].agent, 'dsh');
+    assert.equal(release[2].eventActor, 'worker:coder');
+    const done = calls.find(([name]) => name === 'done');
+    assert.equal(done[2].agent, 'dsh');
+    assert.equal(done[2].eventActor, 'worker:coder');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('pausing a repository aborts in-flight workers and leaves the card pending', async () => {
+  const { commands, calls } = makeCommands();
+  const anomalies = [];
+  const { ctx } = makeCtx({
+    startResult: (request) => new Promise((resolve) => {
+      request.signal?.addEventListener('abort', () => resolve({ stopReason: 'aborted' }), { once: true });
+    }),
+  });
+  const runner = makeRunner({
+    ctx,
+    config: { ...baseConfig(), cardTimeoutMs: 60_000 },
+    commands,
+    onAnomaly: (event) => anomalies.push(event),
+  });
+  const running = runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+  const active = await waitForActive(runner, REPO);
+  assert.ok(active !== null);
+  assert.deepEqual(runner.pauseWorkers(REPO, 'manual pause'), { aborted: ['c1'] });
+  const result = await running;
+  assert.equal(result.state, 'pending');
+  const fail = calls.find(([name]) => name === 'fail');
+  assert.equal(fail[2].agent, 'supervisor');
+  const reopen = calls.find(([name]) => name === 'reopen');
+  assert.equal(reopen[2].agent, 'supervisor');
+  assert.ok(anomalies.some((event) => event.kind === 'worker-aborted'));
+  assert.equal(runner.activeRuns(REPO).length, 0);
 });

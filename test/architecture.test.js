@@ -97,7 +97,8 @@ test('the queen can evolve the task tree and abort a live worker', () => {
   }
   const round = read('lib/round.js');
   assert.match(round, /function abortCard\(repo, cardId, reason/);
-  assert.match(round, /aborted on request: ' \+ queenAbort/);
+  assert.match(round, /aborted on request: ' \+ queenAbort\.reason/);
+  assert.match(source, /'pause', 'abort', 'fail'/);
 });
 
 test('cordis.patch.yml documents the finite defaults for repos, interval, paused and role limits', () => {

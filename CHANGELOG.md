@@ -7,6 +7,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.23] - 2026-12-06
+
+### Fixed
+
+- Pause is now a real stop: `supervisor.pause()` aborts every live worker in the
+  repository via `runner.pauseWorkers()`, records `worker_aborted`, releases the
+  claim and leaves the card `pending`; `resume()` does not auto-run it. Panel
+  `action=pause`/`repoPath` (and freeze aliases) reach the supervisor route.
+- No checkpoint or anomaly digest is delivered for a manually paused repository;
+  entries stay pending until resume. Auto-paused anomalies still flow.
+- Worker event attribution is decoupled from the claim owner: worker CLI calls carry
+  `HIVE_EVENT_ACTOR=worker:<role>` while `HIVE_AGENT`/claim owner stays the runner
+  identity (claim, guard, commit_announce and release events show the role).
+- Hive binaries are probed once at startup, cached and exposed in status `bins` with
+  their source (`config`/`env`/`probe`/`fallback`); only a genuinely missing binary
+  reaches the npx fallback.
+
+### Tests
+
+- panel pause route, pause abort/pending card, paused delivery suppression,
+  worker claim/guard/release event actors with runner owner, host env restore,
+  binary probing/status, and existing suite; 299 tests pass.
+
 ## [1.0.22] - 2026-12-05
 
 ### Fixed

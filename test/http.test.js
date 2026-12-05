@@ -332,3 +332,16 @@ test('the route passes the anomaly feed through', async () => {
   assert.equal(body.items.length, 0);
   assert.equal(body.count, 0);
 });
+test('a panel action=pause with repoPath reaches supervisor.pause', async () => {
+  const supervisor = makeSupervisor();
+  const response = await call(supervisor, HIVE_RUNNER_PATH, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'pause', repoPath: REPO, reason: 'panel pause' }),
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.repo.paused, true);
+  assert.equal(body.repo.pausedReason, 'panel pause');
+  assert.equal(supervisor.status().repos[0].paused, true);
+});

@@ -864,3 +864,16 @@ test('recordArchReview fails loudly when no host fallback is configured', async 
   const h = harness();
   await assert.rejects(() => h.supervisor.recordArchReview('/repo', { card: 'c1', verdict: 'pass' }), /not configured/);
 });
+test('pause aborts live workers through the injected pauseWorkers hook and resume leaves paused state', () => {
+  const calls = [];
+  const h = harness({ pauseWorkers: (repo, reason) => { calls.push({ repo, reason }); return { aborted: ['c1'] }; } });
+  h.supervisor.pause(REPO, 'maintenance');
+  assert.deepEqual(calls, [{ repo: REPO, reason: 'maintenance' }]);
+  let status = h.status();
+  assert.equal(status.paused, true);
+  assert.equal(status.state, 'paused');
+  h.supervisor.resume(REPO);
+  status = h.status();
+  assert.equal(status.paused, false);
+  assert.equal(status.state, 'idle');
+});

@@ -41,6 +41,7 @@ import { createArchReviewAudit } from './lib/audit.js';
 import { createHiveRunnerRoute } from './lib/http.js';
 import { RepoLimits } from './lib/limits.js';
 import { createAnomalyFeed } from './lib/anomalies.js';
+import { resolveBins } from './lib/bins.js';
 import { createCheckpointController } from './lib/checkpoint.js';
 import { createQueenNotifier, deliverToSession, resolveAgent } from './lib/notify.js';
 import { createPatrol } from './lib/patrol.js';
@@ -99,6 +100,9 @@ function jsonText(value) {
  */
 export function apply(ctx, config = {}) {
   const resolved = resolveConfig(config);
+  // Probe PATH once at startup and cache the absolute paths; per-command PATH
+  // lookups/npx fallbacks happen only when the binary is actually missing.
+  const binStatus = resolveBins(resolved);
   const commands = createCommands({ ctx, config: resolved });
   const limits = new RepoLimits({
     roleConcurrency: resolved.roleConcurrency,
@@ -337,8 +341,10 @@ export function apply(ctx, config = {}) {
     },
     queenBoundary,
     queenTools: () => queenTools,
+    bins: () => binStatus,
     crossRepoBlocked: () => crossRepoBlocked,
     archReview: (repo, review) => recordArchReviewHost(repo, review),
+    pauseWorkers: (repo, reason) => runner.pauseWorkers(repo, reason),
     readMode: (repo) => commands.mode(repo),
     onAnomaly: (event) => recordAnomaly(event),
     onGateChange: (event) => {

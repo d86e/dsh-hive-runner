@@ -227,3 +227,17 @@ test('taskCheckpointStats and renderCheckpoint produce bounded, explicit output'
   assert.match(body, /Gate: phase=overall releaseReady=true/);
   assert.ok(body.includes(CHECKPOINT_INSTRUCTION));
 });
+test('a paused repository emits no checkpoint', async () => {
+  const messages = [];
+  const controller = createCheckpointController({
+    supervisor: { status: () => ({ repos: [{ repo: REPO, paused: true, pausedBy: 'manual', gate: { phase: 'base', releaseReady: false } }] }) },
+    loadBoard: async () => ({ tasks: [{ id: 'a-1', state: 'done', title: 'A done' }], ready: [] }),
+    loadEvents: () => [],
+    notifier: { deliver: (body) => { messages.push(body); return { delivered: true }; } },
+    now: () => T0,
+    startedAt: T0 - 5_000,
+  });
+  await controller.tick();
+  assert.equal(messages.length, 0);
+  assert.equal(controller.pendingCount(), 0);
+});
