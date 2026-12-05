@@ -721,7 +721,9 @@ function applyInner(ctx, config = {}) {
       reason: { type: 'string', description: 'pause: why dispatch is throttled.' },
       roleLimits: {
         type: 'object',
-        additionalProperties: { type: 'number' },
+        // The host schema compiler only accepts a boolean here; values are
+        // validated as integers in execute().
+        additionalProperties: true,
         description: 'limits: role -> integer 0..999 (0 pauses the role).',
       },
     },
