@@ -22,6 +22,10 @@ iterations of the plugin before this repository was published.
 - README, SPEC and docs/DESIGN state the boundary explicitly: only the queen's own tool
   calls are vetoed, never the swarm dispatch or a worker's subagent capability.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.2` on 2026-12-05.
+
 ## [1.0.1] - 2026-12-05
 
 ### Added
