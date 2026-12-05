@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.31] - 2026-12-06
+
+### Fixed
+
+- Pause state is persisted to `<repo>/.hive/paused.json` `{ reason, at, by, kind }`
+  by both manual and auto pauses and loaded on startup; a restarted repository
+  stays paused (never dispatches, never delivers checkpoints/anomalies) until an
+  explicit resume clears the marker.
+- Status exposes `pausedAt`/`pausedActor` alongside pausedBy/pausedReason.
+
+### Tests
+
+- marker write, restart still paused with no dispatch, resume clears marker;
+  321 tests pass.
+
 ## [1.0.30] - 2026-12-06
 
 ### Removed

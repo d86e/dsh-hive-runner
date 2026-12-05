@@ -1032,3 +1032,43 @@ test('setRoleLimits rejects an empty role map instead of filling defaults', () =
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('a paused repository persists .hive/paused.json across restart and never dispatches', async () => {
+  const repo = tempRepo();
+  try {
+    const first = makePersistentSupervisor(repo);
+    first.pause(repo, 'maintenance window', { by: 'panel' });
+    const marker = JSON.parse(fs.readFileSync(path.join(repo, '.hive', 'paused.json'), 'utf8'));
+    assert.equal(marker.reason, 'maintenance window');
+    assert.equal(marker.by, 'panel');
+    assert.equal(marker.kind, 'manual');
+    assert.equal(typeof marker.at, 'string');
+
+    let readyCalls = 0;
+    let runCards = 0;
+    const restarted = makePersistentSupervisor(repo, {
+      listReady: async () => {
+        readyCalls += 1;
+        return [card('c1')];
+      },
+      runCard: async () => {
+        runCards += 1;
+        return { id: 'c1', state: 'done' };
+      },
+    });
+    const status = restarted.status().repos.find((entry) => entry.repo === repo);
+    assert.equal(status.paused, true);
+    assert.equal(status.pausedBy, 'manual');
+    assert.equal(status.pausedReason, 'maintenance window');
+    assert.equal(status.pausedActor, 'panel');
+    await restarted.tick();
+    assert.equal(readyCalls, 0, 'a loaded paused repository is not dispatched');
+    assert.equal(runCards, 0);
+
+    restarted.resume(repo);
+    assert.equal(fs.existsSync(path.join(repo, '.hive', 'paused.json')), false, 'resume clears the marker');
+    assert.equal(restarted.status().repos.find((entry) => entry.repo === repo).paused, false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

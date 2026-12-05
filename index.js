@@ -884,7 +884,7 @@ export function apply(ctx, config = {}) {
           result = { status: status.repos.find((entry) => entry.repo === repo) ?? null, queens: status.queens, waiting: status.waiting };
         } else if (plan.action === 'pause') {
           const reason = typeof data.reason === 'string' && data.reason !== '' ? data.reason : (plan.tokens.join(' ') || 'paused via hive_ops');
-          result = supervisor.pause(repo, reason);
+          result = supervisor.pause(repo, reason, { by: actor });
         } else if (plan.action === 'resume') {
           result = supervisor.resume(repo);
         } else if (plan.action === 'limits') {
@@ -1053,7 +1053,7 @@ export function apply(ctx, config = {}) {
       const repo = repoOf(args);
       const key = normalizeRepoKey(repo);
       if (!supervisor.hasRepo(key)) throw new Error('unknown repository ' + JSON.stringify(key));
-      if (action === 'pause') return jsonText({ ok: true, repo: supervisor.pause(key, args.reason ?? 'paused by the queen') });
+      if (action === 'pause') return jsonText({ ok: true, repo: supervisor.pause(key, args.reason ?? 'paused by the queen', { by: 'queen' }) });
       if (action === 'resume') return jsonText({ ok: true, repo: supervisor.resume(key) });
       if (action === 'queen-off') return jsonText({ ok: true, ...supervisor.queenOff(key) });
       if (action === 'limits') {
