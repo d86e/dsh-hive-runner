@@ -10,23 +10,26 @@ import {
 
 const T0 = Date.parse('2026-12-05T12:00:00.000Z');
 const MIN = 60_000;
+const REPO = '/repo';
 
-function harness({ notifierLive = true, gate = { phase: 'group', releaseReady: false, reason: 'waiting for base' } } = {}) {
+function harness({ notifierLive = true, gate = { phase: 'group', releaseReady: false, reason: 'waiting for base' }, startedAt = T0 - 5_000, tasks, ready = [] } = {}) {
   const messages = [];
+  const loadCalls = [];
+  let clock = T0;
   let live = notifierLive;
   let repoGate = gate;
-  const supervisor = { status: () => ({ repos: [{ repo: '/repo', gate: repoGate }] }) };
   const board = {
-    tasks: [
+    tasks: tasks ?? [
       { id: 'a-1', state: 'done', title: 'Build login', doneAt: '2026-12-05T11:58:00.000Z' },
       { id: 'a-2', state: 'failed', title: 'Fix logout', updatedAt: '2026-12-05T11:57:00.000Z' },
     ],
-    ready: [],
+    ready,
   };
   const events = [
     { ts: '2026-12-05T11:59:00.000Z', kind: 'arch_review', task: 'a-1' },
     { ts: '2026-12-05T11:59:30.000Z', kind: 'queen_intervention', task: 'a-2' },
   ];
+  const supervisor = { status: () => ({ repos: [{ repo: REPO, gate: repoGate }] }) };
   const notifier = {
     deliver(body) {
       if (!live) return { delivered: false, reason: 'no-live-queen-session' };
@@ -36,27 +39,33 @@ function harness({ notifierLive = true, gate = { phase: 'group', releaseReady: f
   };
   const controller = createCheckpointController({
     supervisor,
-    loadBoard: async () => ({ tasks: board.tasks, ready: board.ready }),
+    loadBoard: async () => {
+      loadCalls.push({ at: clock });
+      return { tasks: board.tasks, ready: board.ready };
+    },
     loadEvents: () => events,
     notifier,
-    now: () => T0,
+    now: () => clock,
+    startedAt,
   });
   return {
     controller,
     messages,
     board,
-    events,
+    loadCalls,
+    advance: (ms) => { clock += ms; },
     setLive: (value) => { live = value; },
     setGate: (value) => { repoGate = value; },
   };
 }
 
-test('a drained queue sends one checkpoint with stats, completion, gate and events', async () => {
+test('a drained queue sends one checkpoint with stats, completion, gate and startup context', async () => {
   const h = harness();
   const results = await h.controller.tick();
   assert.equal(h.messages.length, 1);
   assert.equal(results.length, 1);
   const body = h.messages[0];
+  assert.match(body, /Context: supervisor 刚启动/);
   assert.match(body, /Tasks: done=1 failed=1 pending=0 claimed=0 total=2/);
   assert.match(body, /Recently completed: "Build login"/);
   assert.match(body, /Gate: phase=group releaseReady=false/);
@@ -66,22 +75,43 @@ test('a drained queue sends one checkpoint with stats, completion, gate and even
   assert.match(body, /Trigger: queue-drained/);
 });
 
+test('a restart sends the first drained checkpoint after 5 seconds, not 10 minutes', async () => {
+  const h = harness({ startedAt: T0 });
+  await h.controller.tick();
+  assert.equal(h.messages.length, 0, 'not drained long enough at startup');
+  h.advance(5_000);
+  await h.controller.tick();
+  assert.equal(h.messages.length, 1, 'first checkpoint after 5 seconds');
+  assert.match(h.messages[0], /supervisor 刚启动/);
+});
+
 test('the same state is deduplicated and only a changed state sends again', async () => {
   const h = harness();
   await h.controller.tick();
   assert.equal(h.messages.length, 1);
 
+  h.advance(9 * MIN);
   await h.controller.tick();
-  assert.equal(h.messages.length, 1);
+  assert.equal(h.messages.length, 1, 'no repeat inside the 10-minute window');
 
   h.board.tasks[1] = { id: 'a-2', state: 'done', title: 'Fix logout', doneAt: '2026-12-05T11:58:30.000Z' };
-  await h.controller.tick();
+  await h.controller.requestTick({ repo: REPO });
   assert.equal(h.messages.length, 2);
   assert.match(h.messages[1], /Trigger: all-done/);
   assert.match(h.messages[1], /done=2 failed=0 pending=0/);
 });
 
-test('a gate phase advance triggers even while the queue is not drained', async () => {
+test('an all-done event triggers immediately even before the first 5-second drain window', async () => {
+  const h = harness({
+    startedAt: T0,
+    tasks: [{ id: 'a-1', state: 'done', title: 'Only task', doneAt: '2026-12-05T11:59:00.000Z' }],
+  });
+  await h.controller.tick();
+  assert.equal(h.messages.length, 1);
+  assert.match(h.messages[0], /Trigger: all-done/);
+});
+
+test('gate advance triggers immediately on the event tick while the queue is not drained', async () => {
   const h = harness({ gate: { phase: 'base', releaseReady: false } });
   h.board.tasks = [{ id: 'a-1', state: 'pending', title: 'Waiting on the gate' }];
   h.board.ready = [{ id: 'a-1' }];
@@ -89,30 +119,30 @@ test('a gate phase advance triggers even while the queue is not drained', async 
   assert.equal(h.messages.length, 0, 'no trigger at the base phase');
 
   h.setGate({ phase: 'group', releaseReady: false, reason: 'base done' });
-  await h.controller.tick();
+  await h.controller.requestTick({ repo: REPO });
   assert.equal(h.messages.length, 1);
   assert.match(h.messages[0], /Trigger: gate-advanced/);
 });
 
 test('no-ready work while goals remain triggers after the idle window', async () => {
-  let clock = T0;
-  const messages = [];
-  const h = harness();
+  const h = harness({ startedAt: T0 - 5_000 });
   h.board.tasks = [{ id: 'a-1', state: 'pending', title: 'Blocked task' }];
   h.board.ready = [];
   const controller = createCheckpointController({
-    supervisor: { status: () => ({ repos: [{ repo: '/repo', gate: { phase: 'base', releaseReady: false } }] }) },
+    supervisor: { status: () => ({ repos: [{ repo: REPO, gate: { phase: 'base', releaseReady: false } }] }) },
     loadBoard: async () => ({ tasks: h.board.tasks, ready: h.board.ready }),
     loadEvents: () => [],
-    notifier: { deliver: (body) => { messages.push(body); return { delivered: true }; } },
-    now: () => clock,
+    notifier: { deliver: (body) => { h.messages.push(body); return { delivered: true }; } },
+    now: () => clockState.value,
+    startedAt: T0 - 5_000,
   });
+  const clockState = { value: T0 };
   await controller.tick();
-  assert.equal(messages.length, 0);
-  clock += 10 * MIN;
+  assert.equal(h.messages.length, 0);
+  clockState.value += 10 * MIN;
   await controller.tick();
-  assert.equal(messages.length, 1);
-  assert.match(messages[0], /Trigger: no-ready/);
+  assert.equal(h.messages.length, 1);
+  assert.match(h.messages[0], /Trigger: no-ready/);
 });
 
 test('without a live queen session the checkpoint stays pending and flushes later', async () => {
@@ -131,6 +161,45 @@ test('without a live queen session the checkpoint stays pending and flushes late
   assert.equal(flushed.delivered, 1);
   assert.equal(h.controller.pendingCount(), 0);
   assert.equal(h.messages.length, 1);
+});
+
+test('consecutive ticks reuse the board cache; expiry or an event forces a re-read', async () => {
+  const h = harness();
+  await h.controller.tick();
+  assert.equal(h.loadCalls.length, 1);
+  await h.controller.tick();
+  assert.equal(h.loadCalls.length, 1, 'cached inside the 2-second window');
+  h.advance(2_500);
+  await h.controller.tick();
+  assert.equal(h.loadCalls.length, 2, 'expired cache re-reads');
+  h.board.tasks[1] = { id: 'a-2', state: 'done', title: 'Fix logout', doneAt: '2026-12-05T11:58:30.000Z' };
+  await h.controller.requestTick({ repo: REPO });
+  assert.equal(h.loadCalls.length, 3, 'event tick invalidates the cache');
+  assert.equal(h.messages.length, 2);
+});
+
+test('a board read failure backs off for 15 seconds', async () => {
+  let clock = T0;
+  let calls = 0;
+  const controller = createCheckpointController({
+    supervisor: { status: () => ({ repos: [{ repo: REPO, gate: { phase: 'base', releaseReady: false } }] }) },
+    loadBoard: async () => {
+      calls += 1;
+      throw new Error('hive-tasks list failed');
+    },
+    loadEvents: () => [],
+    notifier: { deliver: () => ({ delivered: true }) },
+    now: () => clock,
+    startedAt: T0 - 5_000,
+    errorBackoffMs: 15_000,
+  });
+  await controller.tick();
+  assert.equal(calls, 1);
+  await controller.tick();
+  assert.equal(calls, 1, 'backoff prevents hammering');
+  clock += 15_000;
+  await controller.tick();
+  assert.equal(calls, 2, 'retry after the backoff');
 });
 
 test('taskCheckpointStats and renderCheckpoint produce bounded, explicit output', () => {

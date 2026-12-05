@@ -91,8 +91,9 @@ user 消息能通过 session 日志校验，不需要改 DSH。）同类事件�
 
 两条静默保证：
 
-- **只有异常才投递。** 蜂群健康时一条消息都不发；周期性**巡检**（`patrolMs`，默认 5
-  分钟）重读 supervisor 状态，发现自动暂停、环境错误、心跳告警、任务超时且确有积压时才投递。
+- **只有异常才投递。** 蜂群健康时一条消息都不发；周期性**巡检**（`patrolIntervalMs`，默认 5
+  秒）重读 supervisor 状态；同一仓库的 board 读取缓存 2 秒，发现自动暂停、环境错误、
+  心跳告警、任务超时或进度 checkpoint 时才投递。
 - **没有女王时不丢。** 面板关掉或会话不在，摘要留在待处理列表：`hive_anomalies`
   可列出/确认，`hive_supervisor_status` 报告 `pendingAnomalies`，下一个注册的女王会话
   会把队列冲掉。`notifyQueen: false` 表示只保留待处理列表、不注入。
@@ -202,7 +203,7 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
 
 | 键 | 默认 | 含义 |
 | --- | --- | --- |
-| `patrolMs` | `300000`（5 分钟） | 女王巡检周期；只在有待处理项时投递 |
+| `patrolIntervalMs` | `5000`（5 秒） | 女王/进度巡检周期；任务板读取缓存 2 秒 |
 | `notifyQueen` | `true` | 把摘要注入已注册的女王会话；`false` 只留待处理列表 |
 | `anomalyDebounceMs` | `3000` | 合并成一条摘要前的防抖时间 |
 | `anomalyMax` | `50` | 待投递异常队列上限 |

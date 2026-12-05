@@ -814,3 +814,24 @@ test('status exposes the pending checkpoint count', () => {
   const h = harness({ pendingCheckpoints: () => 2 });
   assert.equal(h.supervisor.status().pendingCheckpoints, 2);
 });
+test('onGateChange reports a phase advance for the immediate checkpoint path', async () => {
+  const changes = [];
+  let tasks = [];
+  const supervisor = new HiveSupervisor({
+    repos: [REPO],
+    queenSession: { sessionId: 'queen-default' },
+    ...ROLE_DEFAULTS,
+    now: () => T0,
+    logger: false,
+    listReady: async () => [],
+    listAll: async () => tasks,
+    onGateChange: (event) => changes.push(event),
+  });
+  await supervisor.filterDispatchable(REPO, [], {});
+  tasks = [{ id: 'g1', state: 'pending', tags: ['gate:group'] }];
+  await supervisor.filterDispatchable(REPO, [], {});
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].repo, REPO);
+  assert.equal(changes[0].previous.phase, 'no-overall');
+  assert.equal(changes[0].gate.phase, 'group');
+});

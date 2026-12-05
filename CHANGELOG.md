@@ -7,6 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.14] - 2026-12-05
+
+### Fixed
+
+- Progress checkpoints are near-real-time again: the patrol default is now
+  `patrolIntervalMs: 5000` (the old `patrolMs` name is accepted as an alias), the first
+  drained checkpoint after a supervisor restart needs only 5 seconds of drained state,
+  and the first digest is labelled `supervisor 刚启动`. Later drain checkpoints keep the
+  10-minute `checkpointDrainMs` minimum.
+- Card settle (`done`/`failed`) and gate-phase/releaseReady changes trigger an immediate
+  checkpoint request via new `onSettled`/`onGateChange` hooks instead of waiting for the
+  next patrol tick. Same-state dedup still applies.
+- Board-read overhead is bounded: consecutive checkpoint ticks reuse the same repository
+  `hive-tasks list --json` result for 2 seconds (events invalidate it), and a failing
+  shell read backs off for 15 seconds.
+
+### Compatibility
+
+- `patrolMs` is still accepted as a legacy alias for `patrolIntervalMs`; both keys are
+  reported on the resolved config.
+
 ## [1.0.13] - 2026-12-05
 
 ### Added

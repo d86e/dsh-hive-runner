@@ -41,11 +41,20 @@ test('defaults match the documented supervisor configuration', () => {
   assert.equal(config.heartbeatWarnMs, DEFAULT_HEARTBEAT_WARN_MS);
   assert.equal(config.heartbeatIntervalMs, 30_000);
   assert.equal(config.heartbeatIntervalMs, DEFAULT_HEARTBEAT_INTERVAL_MS);
+  assert.equal(config.patrolIntervalMs, 5_000);
+  assert.equal(config.checkpointDrainMs, 10 * 60_000);
+  assert.equal(config.checkpointIdleMs, 10 * 60_000);
   assert.equal(config.agent, 'dsh');
   assert.equal(config.ttl, '20m');
   assert.equal(config.provider, 'spawn');
   assert.equal(config.tasksBin, process.env.HIVE_TASKS_BIN || 'hive-tasks');
   assert.equal(config.gitBin, 'git');
+});
+
+test('patrolMs is accepted as a legacy alias for patrolIntervalMs', () => {
+  const config = resolveConfig({ patrolMs: 12_000 });
+  assert.equal(config.patrolIntervalMs, 12_000);
+  assert.equal(config.patrolMs, 12_000);
 });
 
 test('roleConcurrency supports global role caps and absolute-repo overrides', () => {

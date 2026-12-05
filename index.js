@@ -115,6 +115,13 @@ export function apply(ctx, config = {}) {
     limitFor: (repo, role) => limits.limitFor(repo, role),
     parentProvider: (explicit) => parentProviderImpl(explicit),
     onAnomaly: (event) => recordAnomaly(event),
+    // A finished worker or a settled card asks for a near-real-time checkpoint
+    // check instead of waiting for the next patrol tick.
+    onSettled: (event) => {
+      if (checkpoint !== undefined) {
+        void checkpoint.requestTick({ repo: event.repo }).catch((error) => log('warn', 'checkpoint event tick failed', error));
+      }
+    },
     log,
   });
   parentProviderImpl = async (explicit) => {
@@ -242,6 +249,11 @@ export function apply(ctx, config = {}) {
     queenBoundary,
     readMode: (repo) => commands.mode(repo),
     onAnomaly: (event) => recordAnomaly(event),
+    onGateChange: (event) => {
+      if (checkpoint !== undefined) {
+        void checkpoint.requestTick({ repo: event.repo }).catch((error) => log('warn', 'checkpoint gate tick failed', error));
+      }
+    },
     onQueenSession: () => {
       if (patrol !== undefined) patrol.flushPending();
       if (checkpoint !== undefined) checkpoint.flushPending();
@@ -256,7 +268,7 @@ export function apply(ctx, config = {}) {
     supervisor,
     feed: anomalies,
     notifier: resolved.notifyQueen ? notifier : undefined,
-    intervalMs: resolved.patrolMs,
+    intervalMs: resolved.patrolIntervalMs,
     debounceMs: resolved.anomalyDebounceMs,
     // Every patrol also audits done cards for a missing architecture review.
     inspect: async () => {

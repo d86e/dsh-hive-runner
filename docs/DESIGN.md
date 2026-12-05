@@ -271,7 +271,7 @@ auto-pause failure budget; status exposes `claimedButOrphaned`,
 | `lib/events.js` | `.hive/events.jsonl` append/read plus the `arch_review`, `queen_intervention`, `queen_escalation` and `queen_boundary_violation` event contracts |
 | `lib/queen-boundary.js` | `ctx.tools.guard` veto for queen → `subagent`/`subagent_fork`/`subagent_claude_code`; returns the correction and reports the attempt |
 | `lib/limits.js` | `<repo>/.hive/limits.json` read/write/hot-reload and precedence helpers |
-| `lib/config.js` | Config defaults/validation (`patrolMs`, `notifyQueen`, `anomaly*`, `rolesBin`), role map parsing, effective-limit helpers |
+| `lib/config.js` | Config defaults/validation (`patrolIntervalMs`, `notifyQueen`, `anomaly*`, `checkpoint*`, `rolesBin`), role map parsing, effective-limit helpers |
 | `lib/commands.js` | Allowlisted `hive-tasks` / `hive` / `git` / acceptance commands with shell quoting; queen verbs list/add/edit/split/supersede/reopen/retry/rm/lesson/roles |
 | `lib/shell.js` | `ctx.shell.resolve/execute` adapter (sandbox policy per call) |
 | `lib/discover.js` | `refs/hive/v1` repository discovery |
@@ -320,23 +320,31 @@ lessons, and the supervisor feeds it anomalies. The design constraints:
 
 ### Progress checkpoints
 
-A patrol also reports progress, not only problems. `lib/checkpoint.js` runs from the
-patrol inspect hook for every registered repository and sends a checkpoint when:
+A 5-second patrol also reports progress, not only problems. `lib/checkpoint.js` runs
+from the patrol inspect hook for every registered repository and sends a checkpoint
+when:
 
-1. the queue is drained (no pending/claimed tasks, including failed ones) and at
-   least `checkpointDrainMs` (default 10 min) passed since the last checkpoint;
-2. all tasks are done, or the gate phase advanced / `releaseReady` flipped true;
+1. the queue is drained (no pending/claimed tasks, including failed ones); the first
+   drained checkpoint after a supervisor restart needs only 5 seconds of drained state,
+   later ones use `checkpointDrainMs` (default 10 min);
+2. all tasks are done, or the gate phase advanced / `releaseReady` flipped true — this
+   fires immediately via the `onSettled`/`onGateChange` hooks, without waiting for the
+   next patrol tick;
 3. no ready task exists while unfinished tasks remain, continuously for
    `checkpointIdleMs` (default 10 min).
 
-The digest contains `done/failed/pending/claimed/total`, the last completed task
-titles, gate phase/releaseReady/reason, a bounded summary of events from the last
-10 minutes, the trigger, and the instruction `评估目标是否达成：未达成请继续拆解下一批任务并说明依据；达成请汇总结果并请人类确认发布。`.
+The first checkpoint after startup carries `Context: supervisor 刚启动` so the queen
+knows the digest is from a fresh process. The digest contains
+`done/failed/pending/claimed/total`, the last completed task titles, gate
+phase/releaseReady/reason, a bounded summary of events from the last 10 minutes, the
+trigger, and the instruction `评估目标是否达成：未达成请继续拆解下一批任务并说明依据；达成请汇总结果并请人类确认发布。`.
 It is delivered through the queen notifier. The state signature (counts + gate +
 releaseReady + recent completed ids) deduplicates it: the same state is sent once and
-only a state change re-arms it. Without a live queen Session the checkpoint is kept in
-the controller's pending list (status `pendingCheckpoints`) and flushed by the next
-patrol or queen registration; it never falls through to an anomaly digest.
+only a state change re-arms it. Board reads reuse a 2-second same-repo cache (events
+invalidate it); a failing `hive-tasks list` backs off for 15 seconds. Without a live
+queen Session the checkpoint is kept in the controller's pending list (status
+`pendingCheckpoints`) and flushed by the next patrol or queen registration; it never
+falls through to an anomaly digest.
 
 ### Tool boundary: hard veto through `ctx.tools.guard`
 

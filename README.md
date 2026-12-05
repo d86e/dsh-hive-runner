@@ -145,22 +145,24 @@ so a noisy minute becomes **one** message, not ten.
 Two guarantees keep this quiet:
 
 - **Only anomalies are delivered.** A healthy swarm produces no message at all; the
-  periodical **patrol** (`patrolMs`, default 5 minutes) re-reads the supervisor status,
+  periodical **patrol** (`patrolIntervalMs`, default 5 seconds) re-reads the supervisor status,
   reports auto-paused repositories, environment errors, stalled heartbeats and agents
   past their deadline, and delivers only when something is pending.
 - **Nothing is lost when no queen is live.** If the panel is closed or the Session is
   gone the digest stays in the pending list: `hive_anomalies` lists and acknowledges it,
   `hive_supervisor_status` reports `pendingAnomalies`, and the next registered queen
   Session flushes the queue. `notifyQueen: false` keeps the pending list only.
-Progress is reported separately from anomalies: when the queue drains (and at least
-`checkpointDrainMs`, default 10 minutes, passed since the last checkpoint), when every
-task is done or a gate phase advances, or when no task is ready for
-`checkpointIdleMs` (default 10 minutes) while work remains, the queen gets a checkpoint
-digest with task counts, recently completed titles, gate state and the last 10 minutes
-of events. It asks her to evaluate the goal and either split the next batch or summarize
-and ask the human to confirm release. The same state is sent once; a state change
-re-arms it. With no live queen Session the checkpoint stays pending
-(`pendingCheckpoints` in status) and is flushed on the next patrol/registration.
+Progress is reported separately from anomalies: when the queue drains (the first
+checkpoint after a restart needs only 5 seconds of drained state; later ones use
+`checkpointDrainMs`, default 10 minutes), when every task is done, when a gate phase
+advances (these fire immediately on the worker/gate event), or when no task is ready
+for `checkpointIdleMs` (default 10 minutes) while work remains, the queen gets a
+checkpoint digest with task counts, recently completed titles, gate state and the last
+10 minutes of events. The first one is labelled `supervisor 刚启动`. It asks her to
+evaluate the goal and either split the next batch or summarize and ask the human to
+confirm release. The same state is sent once; a state change re-arms it. With no live
+queen Session the checkpoint stays pending (`pendingCheckpoints` in status) and is
+flushed on the next patrol/registration.
 
 ### The gates the queen orchestrates
 
@@ -294,7 +296,7 @@ written to `docs/CONVENTIONS.md` / `AGENTS.md` / an ADR, not just remembered in 
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `patrolMs` | `300000` (5 min) | queen patrol period; a tick delivers only when something is pending |
+| `patrolIntervalMs` | `5000` (5 s) | queen/checkpoint patrol period; board reads are cached for 2 s |
 | `notifyQueen` | `true` | inject the digest into the registered queen Session; `false` = pending list only |
 | `anomalyDebounceMs` | `3000` | coalescing window before one digest is sent |
 | `anomalyMax` | `50` | bound on the undelivered anomaly queue |

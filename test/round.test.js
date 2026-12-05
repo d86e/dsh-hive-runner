@@ -1222,3 +1222,21 @@ test('a reserved worker child id is visible in activeRuns before activation reso
   const result = await running;
   assert.equal(result.state, 'done');
 });
+
+test('onSettled fires once when a card reaches a terminal state', async () => {
+  const settled = [];
+  const { commands } = makeCommands();
+  const { ctx } = makeCtx();
+  const runner = makeRunner({
+    ctx,
+    config: baseConfig(),
+    commands,
+    onSettled: (event) => settled.push(event),
+  });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+  assert.equal(result.state, 'done');
+  assert.equal(settled.length, 1);
+  assert.equal(settled[0].repo, REPO);
+  assert.equal(settled[0].cardId, 'c1');
+  assert.equal(settled[0].status, 'done');
+});

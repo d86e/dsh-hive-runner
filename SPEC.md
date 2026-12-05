@@ -350,8 +350,8 @@ Two sources feed one digest:
   `auto-paused`, `environment-error`. The plugin pushes them into an in-memory
   AnomalyFeed (`lib/anomalies.js`): entries coalesce per `(kind, repo, cardId)`
   inside a ten-minute window and are bounded by `anomalyMax`.
-- **Patrol** — `lib/patrol.js` re-reads `supervisor.status()` every `patrolMs`
-  (default 5 minutes) and pushes `auto-paused`, `environment-error`, `heartbeat-warn`
+- **Patrol** — `lib/patrol.js` re-reads `supervisor.status()` every `patrolIntervalMs`
+  (default 5 seconds; same-repo board reads reuse a 2-second cache) and pushes `auto-paused`, `environment-error`, `heartbeat-warn`
   (agent heartbeat `warn`) and `card-timeout` (agent past `timeoutAt`), so a missed
   event is recovered even though only one digest is delivered.
 
@@ -376,12 +376,15 @@ delivers nothing.
 
 ### 8.6.1 Progress checkpoints
 
-The patrol also sends a progress digest to the queen (not just anomalies): (1) the
-queue is drained — no pending/claimed tasks, including failed ones — and at least
-`checkpointDrainMs` (default 10 min) passed since the last checkpoint; (2) all tasks
-are done or the gate phase advanced / `releaseReady` became true; (3) no ready task
-exists while unfinished tasks remain, continuously for `checkpointIdleMs` (default
-10 min). The digest carries done/failed/pending/claimed/total counts, recent completed
+The 5-second patrol also sends a progress digest to the queen (not just anomalies):
+(1) the queue is drained — no pending/claimed tasks, including failed ones — and the
+first checkpoint after a restart needs only 5 seconds of drained state; later ones use
+`checkpointDrainMs` (default 10 min); (2) all tasks are done or the gate phase advanced
+/ `releaseReady` became true — delivered immediately via the settled/gate hooks, not on
+the next tick; (3) no ready task exists while unfinished tasks remain, continuously for
+`checkpointIdleMs` (default 10 min). The first checkpoint after startup is labelled
+`supervisor 刚启动`. Board reads reuse a 2-second same-repo cache and back off 15 seconds
+after a shell failure. The digest carries done/failed/pending/claimed/total counts, recent completed
 task titles, gate phase/releaseReady, a bounded last-10-minute event summary, the
 trigger, and the instruction: `评估目标是否达成：未达成请继续拆解下一批任务并说明依据；
 达成请汇总结果并请人类确认发布。`. The same state is sent once (state signature =

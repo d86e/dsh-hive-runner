@@ -77,11 +77,11 @@
         # poll cadence.
         heartbeatWarnMs: 300000
         heartbeatIntervalMs: 30000
-        # Queen coordination. The patrol checks the supervisor every patrolMs and
-        # delivers ONE digest to the registered queen Session only when there is
-        # an anomaly (failed card, timeout, stalled heartbeat, auto-pause).
-        # notifyQueen=false disables delivery and keeps the pending list only.
-        patrolMs: 300000
+        # Queen coordination. The patrol checks the supervisor every
+        # patrolIntervalMs (default 5s for near-real-time progress) and delivers
+        # ONE digest to the registered queen Session only when there is an
+        # anomaly or checkpoint. notifyQueen=false keeps the pending list only.
+        patrolIntervalMs: 5000
         notifyQueen: true
         # Card events coalesce for anomalyDebounceMs before one digest is sent;
         # anomalyMax bounds the undelivered queue exposed by hive_anomalies.

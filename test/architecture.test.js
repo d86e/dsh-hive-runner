@@ -101,7 +101,7 @@ test('the queen can evolve the task tree and abort a live worker', () => {
 
 test('cordis.patch.yml documents the finite defaults for repos, interval, paused and role limits', () => {
   const patch = read('cordis.patch.yml');
-  for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:', 'roleConcurrency:', 'defaultRoleConcurrency:', 'capacityRetryMs:', 'patrolMs:', 'notifyQueen:', 'anomalyDebounceMs:', 'anomalyMax:', 'rolesBin:', 'archReviewGraceMs:']) {
+  for (const key of ['repos:', 'intervalMs:', 'idleBackoffMs:', 'maxConcurrentRepos:', 'maxConsecutiveFailures:', 'paused:', 'roleConcurrency:', 'defaultRoleConcurrency:', 'capacityRetryMs:', 'patrolIntervalMs:', 'notifyQueen:', 'anomalyDebounceMs:', 'anomalyMax:', 'rolesBin:', 'archReviewGraceMs:', 'checkpointDrainMs:', 'checkpointIdleMs:']) {
     assert.ok(patch.includes(key), 'missing ' + key);
   }
   assert.match(patch, /repos: \[\]/);
@@ -113,7 +113,9 @@ test('cordis.patch.yml documents the finite defaults for repos, interval, paused
   assert.match(patch, /roleConcurrency:\n\s+coder: 5\n\s+tester: 5/);
   assert.match(patch, /defaultRoleConcurrency: 5/);
   assert.match(patch, /capacityRetryMs: 2000/);
-  assert.match(patch, /patrolMs: 300000/);
+  assert.match(patch, /patrolIntervalMs: 5000/);
+  assert.match(patch, /checkpointDrainMs: 600000/);
+  assert.match(patch, /checkpointIdleMs: 600000/);
   assert.match(patch, /notifyQueen: true/);
   assert.match(patch, /anomalyMax: 50/);
   assert.match(patch, /- id: hive-runner/);
