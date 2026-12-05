@@ -36,6 +36,9 @@ test('the supervisor, limits store and observability route are wired in the plug
   assert.match(source, /ctx\.inject\(\['connection'\]/);
   assert.match(source, /hive_run_round/);
   assert.match(source, /hive_supervisor_status/);
+  // Queen → subagent calls are vetoed by the plugin-scoped DSH tool guard.
+  assert.match(source, /ctx\.tools\.guard\(/);
+  assert.match(source, /createQueenBoundaryGuard/);
   assert.match(source, /drainQueue\(\{/);
   assert.match(source, /limitFor: \(repo, role\) => limits\.limitFor/);
   const http = read('lib/http.js');
@@ -126,7 +129,7 @@ test('user READMEs stay user-facing: protocol details live in docs/DESIGN.md', (
     assert.match(readme, /默认 5|default 5|five/i);
   }
   const design = read('docs/DESIGN.md');
-  for (const needle of ['/api/hive-runner', 'op=status', 'op=limits', 'op=queen', 'roleLimits', 'backlog']) {
+  for (const needle of ['/api/hive-runner', 'op=status', 'op=limits', 'op=queen', 'roleLimits', 'backlog', 'ctx.tools.guard', 'queen_boundary_violation']) {
     assert.ok(design.includes(needle), 'DESIGN.md missing ' + needle);
   }
 });

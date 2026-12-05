@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [Unreleased]
+
+### Added
+
+- The queen Session can no longer delegate coding directly: a global DSH
+  `ctx.tools.guard` vetoes `subagent`, `subagent_fork` and `subagent_claude_code`
+  calls from the registered queen Session. The failed tool result says
+  `女王不改代码，请用 hive_tasks 建任务`, the attempt is appended to
+  `<repo>/.hive/events.jsonl` as `queen_boundary_violation`, pushed as a
+  `queen-boundary-violation` anomaly digest, and counted in status
+  (`queenBoundaryViolations` / `lastQueenBoundaryViolation`). Workers keep their
+  subagent tools.
 ## [1.0.0] - 2026-12-04
 
 ### Stable

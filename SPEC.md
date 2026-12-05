@@ -56,6 +56,8 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "capacityRetryMs": 2000,
   "queenSessionId": "queen-session-id",
   "waiting": null,
+  "queenBoundaryViolations": 0,
+  "lastQueenBoundaryViolation": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
@@ -234,11 +236,9 @@ with the supervisor (`POST /api/hive-runner?op=queen { sessionId }` or
 next panel access re-registers it after a restart. Before registration the supervisor
 does not dispatch: the round is skipped and status reports
 `waiting: "no-queen-session"` (a startup-order hint, not an error). While the
-registered Session is live, every activation uses exactly its Agent. If that Agent
-cannot be resolved any more (for example the Session was closed), parent resolution
-falls back to `config.parentSession` and then to the first live Agent; when no Agent is
-live the round defers with `hive/no-parent-agent` and the task is not failed. Once
-registered, dispatch does not depend on any other user session being live.
+registered Session is live, every activation uses exactly its Agent. There is no
+fallback to another Session or to the first live Agent; once registered, dispatch
+does not depend on any other user session being live.
 
 Before every drain the supervisor requires a Hive-initialised repository whose
 `<repo>/.git/hooks/pre-commit` runs merge-on-commit (it mentions merge-on-commit or moc).
@@ -342,6 +342,19 @@ Agent exists the digest is *not* marked delivered: it stays pending, is listed b
 `hive_anomalies`/`GET ?op=pending`, counted by `pendingAnomalies` in status, and is
 flushed by the next `setQueenSession` registration or patrol tick. A healthy swarm
 delivers nothing.
+
+### 8.6.1 Queen tool boundary
+
+DSH's `ctx.tools.guard` lets a plugin veto a tool call after pre-execute policy and
+before the body. The runner registers one global guard: when the calling Session id
+equals `queenSessionId` and the tool is `subagent`, `subagent_fork` or
+`subagent_claude_code`, the call fails with
+`女王不改代码，请用 hive_tasks 建任务（检测到 <tool> 调用，已拦截...）`; the body never
+runs. The attempt is appended to `<repo>/.hive/events.jsonl` with
+`kind: "queen_boundary_violation"` (`ts`, `actor`, `tool`, `message`, `sessionId`),
+pushed as a `queen-boundary-violation` anomaly so the digest reaches the queen, and
+counted in status (`queenBoundaryViolations`, `lastQueenBoundaryViolation`). Workers
+and other Sessions keep their subagent tools.
 
 ## 8.7 Gates and release readiness
 

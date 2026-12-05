@@ -28,6 +28,7 @@ import {
   appendArchReview,
   appendEscalation,
   appendIntervention,
+  appendQueenBoundaryViolation,
   ESCALATION_KIND,
   escalatedCards,
   INTERVENTION_ESCALATE_AFTER,
@@ -43,6 +44,7 @@ import { createAnomalyFeed } from './lib/anomalies.js';
 import { createQueenNotifier, deliverToSession } from './lib/notify.js';
 import { createPatrol } from './lib/patrol.js';
 import { drainQueue } from './lib/queue.js';
+import { createQueenBoundaryGuard, recordQueenBoundaryViolation as recordQueenBoundaryAttempt } from './lib/queen-boundary.js';
 import { createRoundRunner } from './lib/round.js';
 import { readRunRecord } from './lib/runs.js';
 import { HiveSupervisor } from './lib/supervisor.js';
@@ -102,6 +104,8 @@ export function apply(ctx, config = {}) {
   // POST ?op=queen). Every worker is parented to exactly that Session; before
   // registration the supervisor does not dispatch at all.
   const queenSession = { sessionId: null };
+  /** Queen boundary violations observed by the tool guard (status observability). */
+  const queenBoundary = { count: 0, last: null };
   let parentProviderImpl;
   const runner = createRoundRunner({
     ctx,
@@ -132,6 +136,42 @@ export function apply(ctx, config = {}) {
     }
     if (patrol !== undefined && resolved.notifyQueen) patrol.scheduleFlush();
   }
+
+  /** Resolve the repository of the violating queen Session (header first). */
+  function repoOfQueenViolation(violation) {
+    if (typeof violation?.repo === 'string' && violation.repo !== '') return violation.repo;
+    try {
+      const agent = ctx.get('agents')?.get?.(violation?.sessionId);
+      const headerCwd = agent?.session?.header?.cwd;
+      if (typeof headerCwd === 'string' && headerCwd !== '') return headerCwd;
+      const cwd = ctx.get('workingDirectory')?.get?.(agent?.session);
+      if (typeof cwd === 'string' && cwd !== '') return cwd;
+    } catch {
+      // Observability must never affect the veto.
+    }
+    return null;
+  }
+
+  /** Record one blocked queen → subagent attempt: event + anomaly + counter. */
+  function recordQueenBoundaryViolation(violation) {
+    const last = recordQueenBoundaryAttempt(violation, {
+      repo: repoOfQueenViolation(violation),
+      state: queenBoundary,
+      appendEvent: appendQueenBoundaryViolation,
+      recordAnomaly,
+      log,
+    });
+    if (last !== null) log('warn', 'queen boundary violation blocked:', violation.tool, 'session', violation.sessionId);
+  }
+
+  // DSH tools.guard is evaluated after pre-execute policy/approval and before a
+  // tool body; returning a denial makes the call fail without executing it.
+  ctx.effect(() => ctx.tools.guard(createQueenBoundaryGuard({
+    queenSession,
+    onViolation: recordQueenBoundaryViolation,
+    log,
+  })));
+
   const notifier = createQueenNotifier({ ctx, queenSession, log });
   // Done cards must carry an arch_review event; the patrol audits the board and
   // turns a missing review into an arch-review-missing anomaly.
@@ -165,6 +205,7 @@ export function apply(ctx, config = {}) {
     preflight: runner.preflight,
     activeRuns: (repo) => runner.activeRuns(repo),
     queenSession,
+    queenBoundary,
     readMode: (repo) => commands.mode(repo),
     onAnomaly: (event) => recordAnomaly(event),
     onQueenSession: () => {

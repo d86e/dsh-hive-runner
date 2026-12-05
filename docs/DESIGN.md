@@ -45,6 +45,8 @@ Response:
   "capacityRetryMs": 2000,
   "queenSessionId": "queen-session-id",
   "waiting": null,
+  "queenBoundaryViolations": 0,
+  "lastQueenBoundaryViolation": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
@@ -107,6 +109,9 @@ Response:
   `"no-queen-session"` until the registration arrives (startup-order hint, not an
   error); the registration is only replaced by a new registration. Status workers and
   run records carry `parentSource: "queen"` when the registered Session parented them.
+- `queenBoundaryViolations` — how many direct `subagent`/`subagent_fork`/
+  `subagent_claude_code` calls from the queen Session the tool guard has vetoed;
+  `lastQueenBoundaryViolation` is `{ tool, sessionId, at, repo }` for the most recent.
 - `workers` — live agents in this repository: `cardId`, `role`, `agent`,
   `sessionId`, `agentName`, `startedAt`, `lastOutputAt`, `heartbeat`
   (`ok`/`warn`), `claimDeadline`, `timeoutAt`. The Session id is written into the
@@ -219,7 +224,8 @@ consuming the failure budget.
 | `lib/patrol.js` | 5-minute queen patrol: run the optional audit hook, scan supervisor status for auto-pause/environment/heartbeat/timeout anomalies, flush one digest, stay silent when healthy |
 | `lib/gates.js` | Gate pipeline: tag classification (`gate:group`, `gate:overall`), phase computation (base -> group -> overall -> released/no-overall), release readiness and dispatch filtering |
 | `lib/audit.js` | Patrol audit: done tasks without an `arch_review` event become `arch-review-missing` anomalies; more than three `queen_intervention` events on one stuck task write `queen_escalation` and raise the red-flag anomaly |
-| `lib/events.js` | `.hive/events.jsonl` append/read plus the `arch_review`, `queen_intervention` and `queen_escalation` event contracts |
+| `lib/events.js` | `.hive/events.jsonl` append/read plus the `arch_review`, `queen_intervention`, `queen_escalation` and `queen_boundary_violation` event contracts |
+| `lib/queen-boundary.js` | `ctx.tools.guard` veto for queen → `subagent`/`subagent_fork`/`subagent_claude_code`; returns the correction and reports the attempt |
 | `lib/limits.js` | `<repo>/.hive/limits.json` read/write/hot-reload and precedence helpers |
 | `lib/config.js` | Config defaults/validation (`patrolMs`, `notifyQueen`, `anomaly*`, `rolesBin`), role map parsing, effective-limit helpers |
 | `lib/commands.js` | Allowlisted `hive-tasks` / `hive` / `git` / acceptance commands with shell quoting; queen verbs list/add/edit/split/supersede/reopen/retry/rm/lesson/roles |
@@ -268,6 +274,34 @@ lessons, and the supervisor feeds it anomalies. The design constraints:
   `hive_anomalies` / `GET ?op=pending`; the next queen registration or patrol flushes
   it. This is the documented degradation path when no Session is live.
 
-The queen must not edit code or commit: delivery is prompt-level coordination, and
-the `hive_arch_review` tool only appends an event. Hard enforcement would be a DSH
-`ctx.tools.restrict` decision outside this plugin.
+### Tool boundary: hard veto through `ctx.tools.guard`
+
+DSH does expose a plugin-side tool veto. `ToolsService.guard(guard)` registers a
+monotonic denial evaluated by the shared Native/PTC tool pipeline after
+`tools/pre-execute` policy and approval, and **before the tool body runs**. Returning
+`{ reason, info }` materializes a failed tool result (`Error: <reason>`) with that
+structured identity, so the call never executes. This is a real interception, not a
+post-hoc notification; the fallback (supervisor message + status counter) is not
+needed and is not implemented.
+
+`lib/queen-boundary.js` registers one global guard from `apply()` inside a
+`ctx.effect`:
+
+- predicate: the tool name is `subagent`, `subagent_fork` or `subagent_claude_code`, and
+  `exec.agent.session.id` equals the registered `queenSessionId`;
+- denial: `女王不改代码，请用 hive_tasks 建任务（检测到 <tool> 调用，已拦截；请把工作
+  拆成任务卡并交给 hive_tasks。）`, with `info.code = QUEEN_BOUNDARY_VIOLATION`;
+- the attempt is appended to `<repo>/.hive/events.jsonl` as
+  `{ ts, actor: "hive-runner", kind: "queen_boundary_violation", tool, message,
+  "sessionId" }` through `appendQueenBoundaryViolation`;
+- it also becomes a `queen-boundary-violation` anomaly, so the coalesced anomaly digest
+  tells the queen to self-correct; `status` exposes `queenBoundaryViolations` and
+  `lastQueenBoundaryViolation`;
+- worker/child Sessions are unaffected, and PTC nested calls go through the same
+  pipeline, so they are covered too.
+
+Tests: `test/queen-boundary.test.js` covers all three vetoed tools, the queen-only
+predicate, the durable event, and the status counters.
+
+The queen must not edit code or commit: delivery is otherwise prompt-level
+coordination, and the `hive_arch_review` tool only appends an event.

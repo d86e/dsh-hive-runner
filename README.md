@@ -101,8 +101,12 @@ she must act on. The authoritative contract is `<repo>/.hive/roles/queen.md` (wr
 
 The tool surface keeps the boundary: none of the queen's tools claims or finishes a task
 (`hive-tasks claim` / `done` belong to agents and the supervisor), and none edits or
-commits code. The queen contract forbids code edits; task metadata
-(add/reopen/retry/rm), roles and lessons are coordination state, not code.
+commits code. The boundary is enforced, not just documented: the runner registers a
+DSH `ctx.tools.guard`, so a queen Session calling `subagent`, `subagent_fork` or
+`subagent_claude_code` directly gets a failed tool result telling her
+`女王不改代码，请用 hive_tasks 建任务`, and the attempt is recorded as a
+`queen_boundary_violation` event (with an anomaly digest for self-correction). Task
+metadata (add/reopen/retry/rm), roles and lessons are coordination state, not code.
 
 ### When the queen hears from the supervisor
 
