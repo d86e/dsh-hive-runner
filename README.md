@@ -98,6 +98,7 @@ she must act on. The authoritative contract is `<repo>/.hive/roles/queen.md` (wr
 | `hive_anomalies` | `list`/`ack` the pending anomaly digest, `patrol` runs one audit tick now |
 | `hive_intervene` | act on a stuck task (reopen/split/reassign/remove/rebuild/pause/fail/guide/escalate) and record it as an event |
 | `hive_run_round` | run one round on demand (a registered queen Session is required) |
+| `hive_ops` | queen-only operational actions: `status`/`pause`/`resume`/`limits`/`run-round`/`health`/`services` plus the whitelisted `diagnose` and fixed `test`/`typecheck`/`build`; no shell escape, 120 s timeout, 64 KiB cap |
 
 The tool surface keeps the boundary: none of the queen's tools claims or finishes a task
 (`hive-tasks claim` / `done` belong to agents and the supervisor), and none edits or
@@ -163,6 +164,19 @@ evaluate the goal and either split the next batch or summarize and ask the human
 confirm release. The same state is sent once; a state change re-arms it. With no live
 queen Session the checkpoint stays pending (`pendingCheckpoints` in status) and is
 flushed on the next patrol/registration.
+
+### Long-running services
+
+Long-running processes are agent work, not a human step. A repository can declare
+its services in `.hive/services.yaml` (`name`, `command`, `port`, optional 127.0.0.1
+`health`). A `service`-role card starts one with a detached
+`setsid nohup <command> >> .hive/services/<name>.log 2>&1 &` and records
+`.hive/services/<name>.json` (PID/port). The acceptance command is a local health
+check, so the card can be done while the service keeps running. The patrol reads the
+records, probes the declared ports, and creates/reopens a service card when a service
+is down, recording `service_down` / `service_started` events. `hive_ops action=services`
+shows declared/running state; commands and ports outside `.hive/services.yaml` are
+rejected.
 
 ### The gates the queen orchestrates
 

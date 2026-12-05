@@ -291,6 +291,8 @@ auto-pause failure budget; status exposes `claimedButOrphaned`,
 | `lib/config.js` | Config defaults/validation (`patrolIntervalMs`, `notifyQueen`, `anomaly*`, `checkpoint*`, `rolesBin`), role map parsing, effective-limit helpers |
 | `lib/commands.js` | Allowlisted `hive-tasks` / `hive` / `git` / acceptance commands with shell quoting; queen verbs list/add/edit/split/supersede/reopen/retry/rm/lesson/roles |
 | `lib/shell.js` | `ctx.shell.resolve/execute` adapter (sandbox policy per call) |
+| `lib/ops.js` | Queen-only `hive_ops` action enum and `diagnose` whitelist: action plan, read-only command validation, 64-KiB truncation, 120-s timeout, `hive_ops` events |
+| `lib/services.js` | `.hive/services.yaml` allowlist + `.hive/services/<name>.json` records: detached start command/health acceptance, port probes, patrol `service_down`/`service_started` and service-card redispatch |
 | `lib/discover.js` | `refs/hive/v1` repository discovery |
 | `lib/http.js` | `/api/hive-runner` Fetch route (status/pending/ack/pause/resume/limits/queen) |
 
@@ -384,6 +386,25 @@ fallback: `hiveSupervisor.recordArchReview(repo, { card, verdict, findings, summ
 writes the same durable `arch_review` event through the shared host writer. The
 `hive_events` tool remains read-only and can verify the event; a host/panel caller can
 also invoke the service method directly.
+
+### Queen operations and services
+
+`hive_ops` is an action enum, not a shell: `status`, `pause`, `resume`, `limits`,
+`run-round`, `health`, `services`, `diagnose`, `test`, `typecheck`, `build`. Only
+`diagnose` executes a command, restricted to `git status/log/diff/show`, `ls`,
+`curl 127.0.0.1`, `lsof` plus `.hive/ops.yaml` extensions; `test`/`typecheck`/`build`
+run only the fixed pnpm script. Shell actions use the DSH shell seam with a 120-second
+timeout and 64-KiB output cap. `hive_ops` is queen-only and the common tool wrapper
+enforces the repo=cwd rule before the body; every action/denial appends a `hive_ops`
+event.
+
+Long-running services are agent work: `.hive/services.yaml` declares name/command/port
+and health. A service-role worker starts `setsid nohup <command> >>
+.hive/services/<name>.log 2>&1 &`, writes `.hive/services/<name>.json` (PID/port), and
+uses the local health URL as acceptance. The patrol probes declared ports, records
+`service_down`/`service_started`, and creates or reopens a `service` card when a
+service disappears; `hive_ops action=services` reports the declared/running state.
+Commands or ports not in the YAML are rejected.
 
 ### Repository isolation (hard, mechanical)
 

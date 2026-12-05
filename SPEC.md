@@ -252,7 +252,18 @@ repository unless it is that default.
 | `hive_supervisor_control` | `action` = `status`/`pause`/`resume`/`limits`, `repo`, `reason`, `roleLimits` | Supervisor/repository snapshot |
 | `hive_anomalies` | `action` = `list`/`ack`/`patrol`, `ids`, `all`, `limit` | Pending digest queue or one patrol result |
 | `hive_intervene` | `repo`, `action: reopen|split|reassign|pause|abort|fail|guide|supersede|remove|rebuild|escalate`, `card`, `reason`, `cards[]`, `role`, `sessionId` | The intervention event, created tasks, intervention count and escalation flag |
+| `hive_ops` | `repo`, `action: status|pause|resume|limits|run-round|health|diagnose|test|typecheck|build|services`, `args?` | Queen-only operational action result; `diagnose` is restricted to the read-only whitelist, shell actions have a 120 s timeout and 64 KiB cap, and every action/denial appends a `hive_ops` event |
 
+### 7.1 Long-running services
+
+`.hive/services.yaml` is the only service allowlist: each entry declares `name`,
+`command`, `port` and an optional 127.0.0.1 `health`. A `service`-role card starts the
+declared command detached (`setsid nohup <command> >> .hive/services/<name>.log 2>&1 &`),
+writes `.hive/services/<name>.json` with pointer/PID/port, and its acceptance is the local
+health check; the card can be done while the service keeps running. The patrol reads the
+records, probes the declared ports, and creates or reopens a service card when a service
+is down, emitting `service_down`/`service_started` events. Commands or ports outside the
+YAML are rejected. `hive_ops action=services` lists declared/running state.
 The queen's tools never claim or finish a task: `hive-tasks claim`/`done` stay with the
 supervisor. `hive tasks rm` is forwarded without `--force`, so a claimed task is refused
 by the CLI instead of being deleted under a live agent. `hive_run_round` refuses to run

@@ -183,7 +183,7 @@ test('tool layer: queen hive_* repo must equal cwd; all required tools reject B 
     onBlocked: (info) => blocked.push(info),
   });
   const exec = { agent: { session: { id: 'queen' } } };
-  for (const name of ['hive_tasks', 'hive_intervene', 'hive_arch_review', 'hive_board', 'hive_events']) {
+  for (const name of ['hive_tasks', 'hive_intervene', 'hive_arch_review', 'hive_board', 'hive_events', 'hive_ops']) {
     assert.throws(
       () => enforce(name, { repo: { type: 'string' } }, { repo: B }, exec),
       (error) => error.message === QUEEN_REPO_SCOPE_MESSAGE,
@@ -193,8 +193,8 @@ test('tool layer: queen hive_* repo must equal cwd; all required tools reject B 
     const omitted = enforce(name, { repo: { type: 'string' } }, {}, exec);
     assert.equal(omitted.repo, A, name + ' defaults omitted repo to cwd');
   }
-  assert.equal(blocked.length, 5);
-  assert.deepEqual(blocked.map((entry) => entry.tool).sort(), ['hive_arch_review', 'hive_board', 'hive_events', 'hive_intervene', 'hive_tasks']);
+  assert.equal(blocked.length, 6);
+  assert.deepEqual(blocked.map((entry) => entry.tool).sort(), ['hive_arch_review', 'hive_board', 'hive_events', 'hive_intervene', 'hive_ops', 'hive_tasks']);
   // A worker is not scope-restricted by this queen-only wrapper.
   assert.equal(enforce('hive_tasks', { repo: { type: 'string' } }, { repo: B }, { agent: { session: { id: 'worker' } } }).repo, B);
 });

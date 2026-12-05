@@ -52,6 +52,9 @@ import {
   recordQueenBoundaryViolation as recordQueenBoundaryAttempt,
 } from './lib/queen-boundary.js';
 import { createQueenHiveScopeEnforcer } from './lib/queen-scope.js';
+import { loadOpsPolicy, OPS_ACTIONS, opsDeniedEvent, planOpsAction, runOpsCommand } from './lib/ops.js';
+import { createShellRunner } from './lib/shell.js';
+import { auditServices, probePort, serviceStatus } from './lib/services.js';
 import { createRoundRunner } from './lib/round.js';
 import { readRunRecord } from './lib/runs.js';
 import { HiveSupervisor } from './lib/supervisor.js';
@@ -149,6 +152,8 @@ export function apply(ctx, config = {}) {
   let patrol;
   /** @type {ReturnType<typeof createCheckpointController> | undefined} */
   let checkpoint;
+  /** Per-repo set of currently-down services (patrol event/dedup state). */
+  const serviceOutages = new Map();
   function recordAnomaly(event) {
     try {
       anomalies.push(event);
@@ -264,6 +269,8 @@ export function apply(ctx, config = {}) {
     resolveSessionId: (repo) => supervisor.queenFor(repo),
     log,
   });
+  // hive_ops uses the same sandboxed shell seam as the rest of the plugin.
+  const opsRun = createShellRunner({ ctx, config: resolved });
   // Done cards must carry an arch_review event; the patrol audits the board and
   // turns a missing review into an arch-review-missing anomaly.
   const archReviewAudit = createArchReviewAudit({
@@ -341,6 +348,16 @@ export function apply(ctx, config = {}) {
           await archReviewAudit.audit(repo);
         } catch (error) {
           log('warn', 'arch review audit failed for ' + repo + ': ' + (error instanceof Error ? error.message : String(error)));
+        }
+        try {
+          let outages = serviceOutages.get(repo);
+          if (outages === undefined) {
+            outages = new Set();
+            serviceOutages.set(repo, outages);
+          }
+          await auditServices({ repo, commands, probe: probePort, state: outages, log });
+        } catch (error) {
+          log('warn', 'service audit failed for ' + repo + ': ' + (error instanceof Error ? error.message : String(error)));
         }
       }
       // Retry the one-shot tool listing if the panel registered before the agent
@@ -440,6 +457,43 @@ export function apply(ctx, config = {}) {
     }));
   }
 
+  /** Run one manual round for a single repository (shared by hive_run_round/hive_ops). */
+  async function runRoundForRepo(repo, args = {}, exec = {}) {
+    const signal = exec?.signal;
+    const session = exec?.agent?.session;
+    if (supervisor.queenFor(repo) === null) {
+      throw new Error('waiting: no-queen-session for ' + repo + ' — open the Hive panel and initialise that repository first');
+    }
+    runner.preflight(repo);
+    const cards = await runner.listReady(repo, { signal, session });
+    const gateResult = await supervisor.filterDispatchable(repo, cards, { signal });
+    const dispatchable = gateResult.cards;
+    const outcome = await drainQueue({
+      queue: dispatchable.map((card) => ({ role: card.role, card, claimed: false })),
+      roleNames: limits.rolesFor(repo, cards.map((card) => card.role)),
+      limitFor: (role) => limits.limitFor(repo, role),
+      runCard: (item) => runner.runCard({
+        repo,
+        card: item.card,
+        claimed: item.claimed === true,
+        signal,
+        session,
+        parent: exec?.agent,
+        agent: args.agent,
+        ttl: args.ttl,
+      }),
+      capacityRetryMs: resolved.capacityRetryMs,
+      signal,
+    });
+    if (outcome.error !== undefined) throw outcome.error;
+    return {
+      repo,
+      gate: gateResult.gate,
+      results: outcome.results,
+      state: outcome.state,
+      queued: outcome.queue.length,
+    };
+  }
   const repoParameter = {
     type: 'string',
     description: 'Repository path. Default: the configured cwd.',
@@ -457,44 +511,7 @@ export function apply(ctx, config = {}) {
       ttl: { type: 'string', description: 'Claim TTL, for example 5m.' },
       agent: { type: 'string', description: 'Identity used for claims. Default: config.agent.' },
     },
-    execute: async (args = {}, exec) => {
-      const repo = repoOf(args);
-      const signal = exec?.signal;
-      const session = exec?.agent?.session;
-      if (supervisor.queenFor(repo) === null) {
-        throw new Error('waiting: no-queen-session for ' + repo + ' — open the Hive panel and initialise that repository first');
-      }
-      runner.preflight(repo);
-      const cards = await runner.listReady(repo, { signal, session });
-      // The manual round obeys the same gate order as the resident supervisor.
-      const gateResult = await supervisor.filterDispatchable(repo, cards, { signal });
-      const dispatchable = gateResult.cards;
-      const outcome = await drainQueue({
-        queue: dispatchable.map((card) => ({ role: card.role, card, claimed: false })),
-        roleNames: limits.rolesFor(repo, cards.map((card) => card.role)),
-        limitFor: (role) => limits.limitFor(repo, role),
-        runCard: (item) => runner.runCard({
-          repo,
-          card: item.card,
-          claimed: item.claimed === true,
-          signal,
-          session,
-          parent: exec?.agent,
-          agent: args.agent,
-          ttl: args.ttl,
-        }),
-        capacityRetryMs: resolved.capacityRetryMs,
-        signal,
-      });
-      if (outcome.error !== undefined) throw outcome.error;
-      return jsonText({
-        repo,
-        gate: gateResult.gate,
-        results: outcome.results,
-        state: outcome.state,
-        queued: outcome.queue.length,
-      });
-    },
+    execute: async (args = {}, exec) => jsonText(await runRoundForRepo(repoOf(args), args, exec)),
   });
 
   registerTextTool({
@@ -736,6 +753,114 @@ export function apply(ctx, config = {}) {
     },
   });
 
+  registerTextTool({
+    name: 'hive_ops',
+    description:
+      'Queen-only operational actions inside one repository. action=status|pause|resume|limits|run-round|health|'
+      + 'diagnose|test|typecheck|build|services. Only diagnose runs a command, restricted to git status/log/diff/show, ls, '
+      + 'curl 127.0.0.1 and lsof (plus <repo>/.hive/ops.yaml extensions); test/typecheck/build run the fixed pnpm script. '
+      + 'Source-changing commands and long-running dev/serve/watch are rejected. Shell actions use a 120s timeout and '
+      + '64 KiB output cap. Every action/denial appends a hive_ops event.',
+    parameters: {
+      repo: repoParameter,
+      action: { type: 'string', enum: [...OPS_ACTIONS], description: 'Action to perform.' },
+      args: { type: 'object', additionalProperties: true, description: 'diagnose: command/args; pause: {reason}; limits: {roleLimits}; run-round: {agent,ttl}; services: none.' },
+    },
+    execute: async (args = {}, exec = {}) => {
+      const session = exec?.agent?.session;
+      const sessionId = session?.id;
+      const cwd = resolveQueenBoundaryCwd(exec?.agent, session);
+      let queen = false;
+      try {
+        queen = supervisor.isQueenSession(sessionId)
+          || (typeof cwd === 'string' && cwd !== '' && hasQueenRole(cwd));
+      } catch {
+        queen = false;
+      }
+      if (!queen) throw new Error('hive_ops 仅女王可用');
+      const repo = repoOf(args);
+      const policy = loadOpsPolicy(repo);
+      let plan;
+      try {
+        plan = planOpsAction(args.action, args.args, { repo, policy });
+      } catch (error) {
+        try { appendEvent(repo, opsDeniedEvent(repo, args.action, args.args, error, sessionId)); } catch { /* primary error wins */ }
+        throw error;
+      }
+      const appendHostEvent = (fields = {}) => {
+        try {
+          appendEvent(repo, {
+            ts: new Date().toISOString(),
+            actor: 'hive-runner',
+            kind: 'hive_ops',
+            action: plan.action,
+            args: args.args ?? null,
+            ok: true,
+            ...fields,
+          });
+        } catch {
+          // Audit failure must not mask the action result.
+        }
+      };
+      try {
+        if (plan.kind === 'shell') {
+          const result = await runOpsCommand({
+            repo,
+            argv: plan.argv,
+            action: plan.action,
+            validate: false,
+            run: opsRun,
+            session,
+            signal: exec?.signal,
+            policy,
+          });
+          return jsonText({ ok: true, action: plan.action, repo, ...result });
+        }
+        const data = plan.data ?? {};
+        let result;
+        if (plan.action === 'status') {
+          const status = supervisor.status();
+          result = { status: status.repos.find((entry) => entry.repo === repo) ?? null, queens: status.queens, waiting: status.waiting };
+        } else if (plan.action === 'pause') {
+          const reason = typeof data.reason === 'string' && data.reason !== '' ? data.reason : (plan.tokens.join(' ') || 'paused via hive_ops');
+          result = supervisor.pause(repo, reason);
+        } else if (plan.action === 'resume') {
+          result = supervisor.resume(repo);
+        } else if (plan.action === 'limits') {
+          if (data.roleLimits !== null && typeof data.roleLimits === 'object') {
+            result = supervisor.setRoleLimits(repo, data.roleLimits);
+          } else {
+            result = supervisor.roleLimits(repo);
+          }
+        } else if (plan.action === 'health') {
+          const status = supervisor.status();
+          const entry = status.repos.find((item) => item.repo === repo) ?? null;
+          result = {
+            repo,
+            state: entry?.state ?? null,
+            gate: entry?.gate ?? null,
+            mode: await commands.mode(repo),
+            environmentError: entry?.environmentError ?? null,
+            lastError: entry?.lastError ?? null,
+            workers: Array.isArray(entry?.workers) ? entry.workers : [],
+          };
+        } else if (plan.action === 'run-round') {
+          result = await runRoundForRepo(repo, data, exec);
+        } else if (plan.action === 'services') {
+          result = { services: await serviceStatus(repo, { probe: probePort }) };
+        } else {
+          throw new Error('unsupported hive_ops action: ' + String(plan.action));
+        }
+        appendHostEvent();
+        return jsonText({ ok: true, action: plan.action, repo, ...result });
+      } catch (error) {
+        if (error?.opsEventRecorded !== true) {
+          try { appendEvent(repo, opsDeniedEvent(repo, args.action, args.args, error, sessionId)); } catch { /* primary error wins */ }
+        }
+        throw error;
+      }
+    },
+  });
   registerTextTool({
     name: 'hive_events',
     description:

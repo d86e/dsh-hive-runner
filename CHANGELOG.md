@@ -7,6 +7,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.17] - 2026-12-05
+
+### Added
+
+- Queen-only `hive_ops` with an explicit action enum (`status`, `pause`, `resume`,
+  `limits`, `run-round`, `health`, `services`, `diagnose`, `test`, `typecheck`, `build`)
+  instead of an open shell. `diagnose` accepts only `git status/log/diff/show`, `ls`,
+  `curl 127.0.0.1` and `lsof` (plus `.hive/ops.yaml` extensions); `test/typecheck/build`
+  run only the fixed pnpm script. Shell actions use the sandboxed shell seam with a
+  120 s timeout and 64 KiB output cap; all actions/denials write a `hive_ops` event.
+  Repository isolation is enforced by the common hive_* wrapper and queen-only callers.
+- Long-running services are agent work, not a human step: `.hive/services.yaml` declares
+  name/command/port/health; a service-role card starts the declared command detached
+  (`setsid nohup … >> .hive/services/<name>.log 2>&1 &`) and records PID/port in
+  `.hive/services/<name>.json`; acceptance is the local health check. The patrol probes
+  declared ports, emits `service_down`/`service_started`, and creates/reopens a service
+  card when a service is down. `hive_ops action=services` lists them; undeclared
+  commands/ports are rejected.
+
+### Tests
+
+- Action enum mapping, diagnose allow/deny/extension, long-running rejection, 120 s
+  timeout/64 KiB truncation and `hive_ops` events; service declaration validation,
+  detached start/PID record, health acceptance, down/recovery redispatch and failed-card
+  reopen. 271 tests pass.
+
 ## [1.0.16] - 2026-12-05
 
 ### Fixed — hard repository isolation (release blocker)

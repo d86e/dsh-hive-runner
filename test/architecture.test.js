@@ -72,6 +72,7 @@ test('the queen coordination pipeline is wired in the plugin entry', () => {
     'hive_arch_review',
     'hive_events',
     'hive_lesson_add',
+    'hive_ops',
     'hive_recall',
     'hive_roles',
     'hive_supervisor_control',
