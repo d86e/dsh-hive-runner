@@ -42,10 +42,16 @@ import { createHiveRunnerRoute } from './lib/http.js';
 import { RepoLimits } from './lib/limits.js';
 import { createAnomalyFeed } from './lib/anomalies.js';
 import { createCheckpointController } from './lib/checkpoint.js';
-import { createQueenNotifier, deliverToSession } from './lib/notify.js';
+import { createQueenNotifier, deliverToSession, resolveAgent } from './lib/notify.js';
 import { createPatrol } from './lib/patrol.js';
 import { drainQueue } from './lib/queue.js';
-import { createQueenBoundaryGuard, recordQueenBoundaryViolation as recordQueenBoundaryAttempt } from './lib/queen-boundary.js';
+import {
+  createQueenBoundaryGuard,
+  hasQueenRole,
+  isQueenSuppressed,
+  recordQueenBoundaryViolation as recordQueenBoundaryAttempt,
+} from './lib/queen-boundary.js';
+import { createQueenHiveScopeEnforcer } from './lib/queen-scope.js';
 import { createRoundRunner } from './lib/round.js';
 import { readRunRecord } from './lib/runs.js';
 import { HiveSupervisor } from './lib/supervisor.js';
@@ -101,22 +107,23 @@ export function apply(ctx, config = {}) {
     if (typeof write === 'function') write.call(console, '[hive-runner]', ...args);
     else console.warn('[hive-runner]', ...args);
   };
-  // The panel registers the queen conversation here (setQueenSession, also via
-  // POST ?op=queen). Every worker is parented to exactly that Session; before
-  // registration the supervisor does not dispatch at all.
-  const queenSession = { sessionId: null };
+  // The panel registers one queen per repository (setQueenSession(sessionId, repo),
+  // also via POST ?op=queen). Workers are parented only to that repo's queen; a
+  // repository with no registered queen is unmanaged and never dispatches.
   // One-shot diagnostic: schema names visible to the queen agent (under PTC the
   // model sees only run_code, but tools.hive_* exist inside run_code).
   const queenTools = { names: [], sessionId: null, listedAt: null, error: null };
   /** Queen boundary violations observed by the tool guard (status observability). */
   const queenBoundary = { count: 0, last: null };
+  /** Mechanical cross-repo rejections of queen hive_* calls. */
+  const crossRepoBlocked = { count: 0, last: null };
   let parentProviderImpl;
   const runner = createRoundRunner({
     ctx,
     config: resolved,
     commands,
     limitFor: (repo, role) => limits.limitFor(repo, role),
-    parentProvider: (explicit) => parentProviderImpl(explicit),
+    parentProvider: (explicit, repo) => parentProviderImpl(explicit, repo),
     onAnomaly: (event) => recordAnomaly(event),
     // A finished worker or a settled card asks for a near-real-time checkpoint
     // check instead of waiting for the next patrol tick.
@@ -127,8 +134,10 @@ export function apply(ctx, config = {}) {
     },
     log,
   });
-  parentProviderImpl = async (explicit) => {
-    const sessionId = queenSession.sessionId;
+  parentProviderImpl = async (explicit, repo) => {
+    const sessionId = typeof repo === 'string' && repo !== ''
+      ? supervisor.queenFor(repo)
+      : (supervisor.queens()[0]?.sessionId ?? null);
     const agent = sessionId === null ? undefined : ctx.get('agents')?.get?.(sessionId);
     return { agent, source: 'queen', sessionId };
   };
@@ -193,8 +202,8 @@ export function apply(ctx, config = {}) {
   /** Idempotently register a cwd-recognized queen so the panel can show it. */
   function registerDetectedQueen(sessionId, cwd) {
     try {
-      if (supervisor.queenSession.sessionId === sessionId) return;
-      supervisor.setQueenSession(sessionId);
+      if (supervisor.queenFor(cwd) === sessionId) return;
+      supervisor.setQueenSession(sessionId, cwd);
       log('info', 'auto-registered initialized queen session', sessionId, 'cwd', cwd);
     } catch (error) {
       log('warn', 'auto-registering detected queen failed', error);
@@ -240,7 +249,8 @@ export function apply(ctx, config = {}) {
   // Recognition is registration OR an ordinary initialized-repo Session; a
   // /queen off command event suppresses both paths.
   ctx.effect(() => ctx.tools.guard(createQueenBoundaryGuard({
-    queenSession,
+    isRegisteredQueen: (sessionId) => supervisor.isQueenSession(sessionId),
+    queenSessionIds: () => supervisor.queenSessionIds(),
     onViolation: recordQueenBoundaryViolation,
     onQueenDetected: registerDetectedQueen,
     resolveCwd: resolveQueenBoundaryCwd,
@@ -249,7 +259,11 @@ export function apply(ctx, config = {}) {
     log,
   })));
 
-  const notifier = createQueenNotifier({ ctx, queenSession, log });
+  const notifier = createQueenNotifier({
+    ctx,
+    resolveSessionId: (repo) => supervisor.queenFor(repo),
+    log,
+  });
   // Done cards must carry an arch_review event; the patrol audits the board and
   // turns a missing review into an arch-review-missing anomaly.
   const archReviewAudit = createArchReviewAudit({
@@ -282,9 +296,13 @@ export function apply(ctx, config = {}) {
     runCard: runner.runCard,
     preflight: runner.preflight,
     activeRuns: (repo) => runner.activeRuns(repo),
-    queenSession,
+    resolveQueenRepo: (sessionId) => {
+      const agent = ctx.get('agents')?.get?.(sessionId);
+      return resolveQueenBoundaryCwd(agent, agent?.session);
+    },
     queenBoundary,
     queenTools: () => queenTools,
+    crossRepoBlocked: () => crossRepoBlocked,
     archReview: (repo, review) => recordArchReviewHost(repo, review),
     readMode: (repo) => commands.mode(repo),
     onAnomaly: (event) => recordAnomaly(event),
@@ -327,7 +345,7 @@ export function apply(ctx, config = {}) {
       }
       // Retry the one-shot tool listing if the panel registered before the agent
       // was live (status/queenTools then contains an error until this succeeds).
-      if (supervisor.queenSession.sessionId !== null) inspectQueenTools(supervisor.queenSession.sessionId);
+      for (const queen of supervisor.queens()) inspectQueenTools(queen.sessionId);
       // Progress checkpoints: drained/all-done/gate-advance/idle goals. Delivery
       // is direct; failures stay pending in the checkpoint controller.
       try {
@@ -356,6 +374,7 @@ export function apply(ctx, config = {}) {
       return { tasks, ready };
     },
     loadEvents: (repo) => readEvents(repo, { limit: 100 }),
+    queenForRepo: (repo) => supervisor.queenFor(repo),
     drainMs: resolved.checkpointDrainMs,
     idleMs: resolved.checkpointIdleMs,
     log,
@@ -394,6 +413,22 @@ export function apply(ctx, config = {}) {
     );
   }
 
+  /**
+   * Mechanical red line: a queen may call hive_* only for her own cwd repository.
+   * Enforced before every tool body; an omitted repo defaults to the queen cwd.
+   */
+  const enforceQueenHiveScope = createQueenHiveScopeEnforcer({
+    isQueenSession: (sessionId) => supervisor.isQueenSession(sessionId),
+    resolveCwd: (agent, session) => resolveQueenBoundaryCwd(agent, session),
+    hasQueenRole,
+    isSuppressed: isQueenSuppressed,
+    onBlocked: (info) => {
+      crossRepoBlocked.count += 1;
+      crossRepoBlocked.last = info;
+    },
+    log,
+  });
+
   /** Register one model-facing tool whose result is rendered as one text block. */
   function registerTextTool({ name, description, parameters = {}, execute }) {
     ctx.tools.register(defineTool({
@@ -401,7 +436,7 @@ export function apply(ctx, config = {}) {
       description,
       parameters,
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
-      execute,
+      execute: async (args = {}, exec = {}) => execute(enforceQueenHiveScope(name, parameters, args, exec), exec),
     }));
   }
 
@@ -426,8 +461,8 @@ export function apply(ctx, config = {}) {
       const repo = repoOf(args);
       const signal = exec?.signal;
       const session = exec?.agent?.session;
-      if (supervisor.queenSession.sessionId === null) {
-        throw new Error('waiting: no-queen-session — open the Hive panel and initialise the repository first');
+      if (supervisor.queenFor(repo) === null) {
+        throw new Error('waiting: no-queen-session for ' + repo + ' — open the Hive panel and initialise that repository first');
       }
       runner.preflight(repo);
       const cards = await runner.listReady(repo, { signal, session });
@@ -952,6 +987,11 @@ export function apply(ctx, config = {}) {
       } else if (action === 'guide') {
         if (typeof args.sessionId !== 'string' || args.sessionId === '') {
           throw new Error('hive_intervene guide needs sessionId (see hive_tasks show lastRun.sessionId)');
+        }
+        const targetAgent = resolveAgent(ctx, args.sessionId);
+        const targetCwd = resolveQueenBoundaryCwd(targetAgent, targetAgent?.session);
+        if (typeof targetCwd !== 'string' || normalizeRepoKey(targetCwd) !== normalizeRepoKey(repo)) {
+          throw new Error('女王只能操作自己所在的仓库');
         }
         delivery = deliverToSession({ ctx }, args.sessionId, '[hive queen guidance]' + NL + NL + args.reason, { prefer: 'steer' });
         if (delivery.delivered !== true) {

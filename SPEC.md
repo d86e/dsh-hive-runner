@@ -54,9 +54,12 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "repoRoleConcurrency": {},
   "defaultRoleConcurrency": 5,
   "capacityRetryMs": 2000,
+  "queens": [{ "repo": "/abs/repo", "sessionId": "queen-session-id" }],
   "queenSessionId": "queen-session-id",
   "waiting": null,
   "queenBoundaryViolations": 0,
+  "crossRepoBlocked": 0,
+  "lastCrossRepoBlocked": null,
   "lastQueenBoundaryViolation": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
@@ -83,6 +86,8 @@ wrong method -> `405` (`hive/method-not-allowed`).
       "consecutiveFailures": 0,
       "lastCards": 0,
       "lastResults": 0,
+      "queenSessionId": "queen-session-id",
+      "unmanaged": false,
       "waiting": null,
       "claimedButOrphaned": 0,
       "orphanRecovered": 0,
@@ -131,9 +136,13 @@ wrong method -> `405` (`hive/method-not-allowed`).
 - `repos` / `repoCount` — the status-visible repository registry. `hiveSupervisor.addRepo(repo)`
   adds one at runtime (absolute path, must be an initialized Hive repository; idempotent;
   rejects a relative or uninitialized path).
-- `queenSessionId` — the queen conversation registered by the panel; agents are
-  parented to that Session while it is live (see §8). `waiting` is
-  `"no-queen-session"` until that registration happens.
+- `queens` — repo → queen Session mapping (`[{ repo, sessionId }]`, latest per repo).
+  Workers are parented only to the queen of their repo. `queenSessionId`/`waiting`
+  are a single-queen compatibility view (global id is `null` with several queens).
+- `crossRepoBlocked` / `lastCrossRepoBlocked` — queen hive_* calls rejected because
+  `repo` did not resolve to the Session cwd (`女王只能操作自己所在的仓库`).
+- Per-repo `queenSessionId`/`unmanaged` — a repo with no matching queen is unmanaged,
+  never dispatched to and never notified.
 - `waiting` — per repository (and top level) `"no-queen-session"` before the queen
   Session is registered; then `null`. It is a startup-order hint, never an error.
 - `claimedButOrphaned` / `orphanRecovered` / `orphanRecoveryAt` — after a supervisor
@@ -402,6 +411,13 @@ A host-side fallback writes the same durable event without the agent tool:
 `hiveSupervisor.recordArchReview(repo, { card, verdict, findings, summary })`; the
 read-only `hive_events` tool verifies the appended event.
 
+All queen actions are repository-scoped mechanically. Every `hive_*` tool with a
+`repo` parameter is wrapped: for a registered queen the repo must resolve to the
+Session cwd (omitted means cwd), otherwise the tool fails before its body with
+`女王只能操作自己所在的仓库` and `crossRepoBlocked` increments. Anomaly/checkpoint
+delivery is grouped per repo and only goes to that repo's queen; no match stays
+pending. Repositories without a queen are unmanaged and never dispatch. Event writers
+validate the absolute repo path and reject symlink escapes.
 ### 8.6.2 Queen tool boundary
 
 DSH's `ctx.tools.guard` lets a plugin veto a tool call after pre-execute policy and

@@ -43,10 +43,13 @@ Response:
   "repoRoleConcurrency": {},
   "defaultRoleConcurrency": 5,
   "capacityRetryMs": 2000,
+  "queens": [{ "repo": "/abs/repo", "sessionId": "queen-session-id" }],
   "queenSessionId": "queen-session-id",
   "waiting": null,
   "queenBoundaryViolations": 0,
   "lastQueenBoundaryViolation": null,
+  "crossRepoBlocked": 0,
+  "lastCrossRepoBlocked": null,
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
@@ -73,6 +76,8 @@ Response:
       "consecutiveFailures": 0,
       "lastCards": 0,
       "lastResults": 0,
+      "queenSessionId": "queen-session-id",
+      "unmanaged": false,
       "waiting": null,
       "claimedButOrphaned": 0,
       "orphanRecovered": 0,
@@ -124,12 +129,14 @@ Response:
 - `repos` / `repoCount` — the repositories the supervisor currently tracks; this is the
   status-visible registry the panel renders. Runtime additions go through
   `hiveSupervisor.addRepo(repo)` (absolute path, initialized Hive repository, idempotent).
-- `queenSessionId` — the queen conversation registered by the panel **or detected by
-  the queen tool guard** when an ordinary initialized-repo Session calls a subagent
-  tool; agents are parented to that Session while its Agent is live. `waiting` is
-  `"no-queen-session"` until the registration arrives (startup-order hint, not an
-  error); the registration is only replaced by a new registration. Status workers and
-  run records carry `parentSource: "queen"` when the registered Session parented them.
+- `queens` — the repo → queen Session mapping (`[{ repo, sessionId }]`, latest
+  registration per repo). Workers are parented only to the queen of their own
+  repository; `queenSessionId`/`waiting` are a single-queen compatibility view and the
+  global id is `null` when several queens are registered.
+- `crossRepoBlocked` / `lastCrossRepoBlocked` — mechanical rejections of a queen hive_*
+  call whose `repo` differed from her cwd (exact error: `女王只能操作自己所在的仓库`).
+- Per-repository `queenSessionId` and `unmanaged` — a repo without a matching queen is
+  `unmanaged: true`; it is never dispatched to and receives no notification.
 - `queenBoundaryViolations` — how many direct `subagent`/`subagent_fork`/
   `subagent_claude_code` calls from the queen Session the tool guard has vetoed;
   `lastQueenBoundaryViolation` is `{ tool, sessionId, at, repo }` for the most recent.
@@ -194,7 +201,9 @@ required; an uninitialized path is rejected), so a repo outside `config.repos` a
   startup-order hint, not an error. While registered, its live Agent is the parent;
   if it cannot be resolved the round falls back to `parentSession` / the first live
   Agent, and defers with `hive/no-parent-agent` when no Agent is live.
-- Returns `{ ok: true, op: "queen", queenSessionId, waiting: null, repos: ... }`.
+- Body `{ sessionId, repo }` (repo is required when several repositories are
+  configured; a single-repo deployment may omit it). Returns
+  `{ ok: true, op: "queen", queens, queenSessionId, waiting: null, repos: ... }`.
 - Missing `sessionId` -> `400` `hive/missing-session-id`; non-POST -> `405`.
 ## 3. Per-repository limits
 
@@ -375,6 +384,32 @@ fallback: `hiveSupervisor.recordArchReview(repo, { card, verdict, findings, summ
 writes the same durable `arch_review` event through the shared host writer. The
 `hive_events` tool remains read-only and can verify the event; a host/panel caller can
 also invoke the service method directly.
+
+### Repository isolation (hard, mechanical)
+
+Every layer is scoped by repository; the model is never trusted for this:
+
+1. **Delivery**: anomalies are grouped per repo and each digest/checkpoint is delivered
+   only through that repo's queen (`repo → sessionId`); no matching queen queues the
+   entry as pending. A notifier can never fall back to another repo's Session.
+2. **Tools**: every `hive_*` tool with a `repo` parameter is wrapped; for a queen Session
+   the repo must resolve to the Session cwd (omitted means cwd), otherwise the call
+   fails before the body with `女王只能操作自己所在的仓库` and increments
+   `crossRepoBlocked`. This covers `hive_tasks`, `hive_intervene`,
+   `hive_arch_review`, `hive_board`, `hive_events`, `hive_run_round`, etc.
+3. **Dispatch**: `#runEntry` looks up `queenFor(repo)`; repositories without one are
+   `unmanaged` and never dispatch. The round runner passes the repo to the parent
+   provider, so a worker's parent is that repo's queen agent.
+4. **Concurrency**: pause and role limits are per repository; pausing repo A does not
+   stop repo B.
+5. **Status**: `queens` is the mapping, each repo carries `queenSessionId`/`unmanaged`
+   and its own `workers`; there is no global worker/queen aggregate that could be read
+   as cross-repo ownership.
+6. **Events**: writers append only under `<repo>/.hive/events.jsonl`; the repo must be an
+   absolute path, and the resolved log path is checked after symlink resolution so a
+   `.hive` symlink cannot redirect the append outside the repository.
+7. **Recovery**: orphan claims are recovered per repository, restricted to this
+   runner's identity and excluding live active cards.
 
 ### Tool boundary: hard veto through `ctx.tools.guard`
 

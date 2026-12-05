@@ -7,6 +7,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.16] - 2026-12-05
+
+### Fixed — hard repository isolation (release blocker)
+
+- Queen registration is now a repo → latest-Session mapping (`setQueenSession`,
+  HTTP `op=queen` with `repo`; a single-repo deployment may omit it, a one-argument
+  panel call infers the repo from the live Session cwd). `status.queens` exposes the
+  mapping and each repo reports `queenSessionId`/`unmanaged`.
+- Dispatch and parenting are per repo: only a repo with a registered queen dispatches;
+  unmanaged repos never dispatch. The round runner passes the repo to the parent
+  provider so workers use that repo's queen agent.
+- Delivery is per repo: anomaly digests are grouped by repo and checkpoints are only
+  delivered to the matching queen; no match stays pending. No cross-repo fallback.
+- Tool layer is mechanically enforced: every `hive_*` tool with a `repo` parameter
+  rejects a queen call whose repo differs from the Session cwd (omitted means cwd)
+  before the body runs, with `女王只能操作自己所在的仓库`, and increments status
+  `crossRepoBlocked` / `lastCrossRepoBlocked`.
+- Event writers require an absolute repo and reject a `.hive` symlink that would
+  redirect the append outside the repository. Orphan recovery remains per repo and
+  per runner identity.
+- `.hive` events/checkpoints and anomaly delivery no longer leak between repos;
+  concurrency (pause and role limits) stays isolated per repository.
+
+### Tests
+
+- New per-layer isolation suite: dispatch/unmanaged, latest-queen-per-repo, pause and
+  role-limit isolation, notifier/anomaly/checkpoint delivery, tool-scope rejection for
+  `hive_tasks`/`hive_intervene`/`hive_arch_review`/`hive_board`/`hive_events`,
+  event-path symlink escape, recovery, and grouped status. 258 tests pass.
+
 ## [1.0.15] - 2026-12-05
 
 ### Fixed

@@ -1240,3 +1240,28 @@ test('onSettled fires once when a card reaches a terminal state', async () => {
   assert.equal(settled[0].cardId, 'c1');
   assert.equal(settled[0].status, 'done');
 });
+
+test('parentProvider receives the repository so workers use that repo queen', async () => {
+  const repo = tempRunRepo();
+  try {
+    const queen = { id: 'queen-session', session: { id: 'queen-session' } };
+    const { commands } = makeCommands();
+    const { ctx, starts } = makeCtx();
+    const seen = [];
+    const runner = makeRunner({
+      ctx,
+      config: baseConfig(),
+      commands,
+      parentProvider: async (_explicit, target) => {
+        seen.push(target);
+        return { agent: queen, source: 'queen', sessionId: 'queen-session' };
+      },
+    });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'caller' } });
+    assert.equal(result.state, 'done');
+    assert.deepEqual(seen, [repo]);
+    assert.equal(starts[0].parent, queen);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

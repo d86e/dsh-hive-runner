@@ -193,7 +193,7 @@ test('registering a cwd-detected queen updates supervisor status for the panel',
     const supervisor = new HiveSupervisor({ repos: [], logger: false });
     const guard = createQueenBoundaryGuard({
       queenSession: supervisor.queenSession,
-      onQueenDetected: (sessionId) => supervisor.setQueenSession(sessionId),
+      onQueenDetected: (sessionId, cwd) => supervisor.setQueenSession(sessionId, cwd),
     });
     assert.ok(guard(sessionExecution('subagent', { sessionId: 'detected-queen', cwd: repo })) !== undefined);
     assert.equal(supervisor.status().queenSessionId, 'detected-queen');
