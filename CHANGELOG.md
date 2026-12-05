@@ -20,6 +20,10 @@ iterations of the plugin before this repository was published.
   `parentSession === queenSessionId` as the restart/provider fallback, so a worker's
   write/edit/bash and subagent tools keep working while the queen is still denied.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.11` on 2026-12-05.
+
 ## [1.0.10] - 2026-12-05
 
 ### Fixed
