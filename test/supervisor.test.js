@@ -412,6 +412,28 @@ test('persisted per-repo limits apply immediately and survive a restart', async 
   }
 });
 
+test('setRoleLimits appends limits_changed with the before and after maps', () => {
+  const repo = tempRepo();
+  try {
+    const supervisor = makePersistentSupervisor(repo);
+    supervisor.setRoleLimits(repo, { coder: 20, worker: 20 });
+    supervisor.setRoleLimits(repo, { queen: 1 });
+    const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(events.length, 2);
+    assert.equal(events[0].kind, 'limits_changed');
+    assert.equal(events[0].actor, 'supervisor');
+    assert.deepEqual(events[0].before, {});
+    assert.deepEqual(events[0].after, { coder: 20, worker: 20 });
+    assert.deepEqual(events[1].before, { coder: 20, worker: 20 });
+    assert.deepEqual(events[1].after, { coder: 20, worker: 20, queen: 1 });
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test('external edits to .hive/limits.json are hot-reloaded on the next drain', async () => {
   const repo = tempRepo();
   try {
