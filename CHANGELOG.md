@@ -33,6 +33,10 @@ iterations of the plugin before this repository was published.
   detached start/PID record, health acceptance, down/recovery redispatch and failed-card
   reopen. 271 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.17` on 2026-12-05.
+
 ## [1.0.16] - 2026-12-05
 
 ### Fixed — hard repository isolation (release blocker)
