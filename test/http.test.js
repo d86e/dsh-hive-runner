@@ -367,3 +367,36 @@ test('op=queen-off clears the queen and the repo can be registered again', async
   assert.equal(on.status, 200);
   assert.deepEqual((await on.json()).queens, [{ repo: REPO, sessionId: 'queen-2' }]);
 });
+test('op=limits merges partial role updates and keeps previous roles', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-http-merge-'));
+  try {
+    const supervisor = new HiveSupervisor({
+      repos: [repo],
+      ...ROLE_DEFAULTS,
+      now: () => Date.parse('2026-12-04T00:00:00.000Z'),
+      logger: false,
+      listReady: async () => [],
+      runCard: async () => ({ state: 'skipped' }),
+    });
+    const first = await call(supervisor, HIVE_RUNNER_PATH + '?op=limits', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ repo, roleLimits: { coder: 20, worker: 20 } }),
+    });
+    assert.equal(first.status, 200);
+    const second = await call(supervisor, HIVE_RUNNER_PATH + '?op=limits', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ repo, roleLimits: { queen: 1 } }),
+    });
+    assert.equal(second.status, 200);
+    const body = await second.json();
+    assert.equal(body.repo.roles.coder.limit, 20);
+    assert.equal(body.repo.roles.worker.limit, 20);
+    assert.equal(body.repo.roles.queen.limit, 1);
+    const persisted = JSON.parse(fs.readFileSync(path.join(repo, LIMITS_FILE), 'utf8'));
+    assert.deepEqual(persisted, { coder: 20, worker: 20, queen: 1 });
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

@@ -107,3 +107,46 @@ test('validateRoleLimits enforces role names and 0..999 integers', () => {
     assert.throws(() => validateRoleLimits(value), /roleLimits|integer in 0\.\.999|must be an object/);
   }
 });
+test('partial limits updates merge, never replace existing roles', () => {
+  const repo = tmpRepo();
+  try {
+    const limits = store();
+    limits.write(repo, { coder: 20, worker: 20 });
+    limits.write(repo, { queen: 1 });
+    const persisted = JSON.parse(fs.readFileSync(path.join(repo, LIMITS_FILE), 'utf8'));
+    assert.deepEqual(persisted, { coder: 20, worker: 20, queen: 1 });
+    assert.equal(limits.limitFor(repo, 'coder'), 20);
+    assert.equal(limits.limitFor(repo, 'worker'), 20);
+    assert.equal(limits.limitFor(repo, 'queen'), 1);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('limits are written to a temporary file and atomically renamed', () => {
+  const repo = tmpRepo();
+  const writes = [];
+  const renames = [];
+  const io = {
+    ...fs,
+    writeFileSync(file, content) {
+      writes.push({ file, content });
+      fs.writeFileSync(file, content);
+    },
+    renameSync(from, to) {
+      renames.push({ from, to });
+      fs.renameSync(from, to);
+    },
+  };
+  try {
+    const limits = new RepoLimits({ io, defaultRoleConcurrency: 5 });
+    limits.write(repo, { coder: 7 });
+    const finalFile = path.join(repo, LIMITS_FILE);
+    assert.equal(writes.length, 1);
+    assert.notEqual(writes[0].file, finalFile, 'writes the temporary file first');
+    assert.deepEqual(renames, [{ from: writes[0].file, to: finalFile }]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(finalFile, 'utf8')), { coder: 7 });
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
