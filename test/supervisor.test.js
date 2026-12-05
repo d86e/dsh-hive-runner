@@ -664,3 +664,85 @@ test('registering a queen Session invokes the onQueenSession hook once', () => {
   assert.doesNotThrow(() => failing.supervisor.setQueenSession('queen-2'));
 });
 
+function tempInitializedHiveRepo({ refs = true, queenRole = false } = {}) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-add-repo-'));
+  if (refs) fs.mkdirSync(path.join(repo, '.git', 'refs', 'hive', 'v1'), { recursive: true });
+  if (queenRole) {
+    fs.mkdirSync(path.join(repo, '.hive', 'roles'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.hive', 'roles', 'queen.md'), '# Queen\n');
+  }
+  return repo;
+}
+
+function makeRepoSupervisor(options = {}) {
+  return new HiveSupervisor({
+    repos: [],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: null },
+    now: () => T0,
+    logger: false,
+    listReady: options.listReady ?? (async () => []),
+    runCard: options.runCard ?? (async ({ card: task }) => ({ id: task?.id, state: 'done' })),
+    ...options,
+  });
+}
+
+test('addRepo is idempotent, validates absolute initialized paths, and is visible in status', () => {
+  const repo = tempInitializedHiveRepo();
+  try {
+    const supervisor = makeRepoSupervisor();
+    const first = supervisor.addRepo(repo);
+    assert.equal(first.repo, repo);
+    assert.equal(supervisor.hasRepo(repo), true);
+    assert.equal(supervisor.status().repoCount, 1);
+    assert.deepEqual(supervisor.status().repos.map((entry) => entry.repo), [repo]);
+
+    // Trailing slash / repeated registration is idempotent (no duplicate entry).
+    const second = supervisor.addRepo(repo + path.sep);
+    assert.equal(second.repo, repo);
+    assert.equal(supervisor.status().repoCount, 1);
+    assert.deepEqual(supervisor.status().repos.map((entry) => entry.repo), [repo]);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('addRepo accepts a queen-role marker as initialization and rejects invalid paths', () => {
+  const queenRepo = tempInitializedHiveRepo({ refs: false, queenRole: true });
+  const plainRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-add-plain-'));
+  try {
+    const supervisor = makeRepoSupervisor();
+    assert.equal(supervisor.addRepo(queenRepo).repo, queenRepo);
+    assert.throws(() => supervisor.addRepo('relative/repo'), /absolute path/);
+    assert.throws(() => supervisor.addRepo(''), /non-empty absolute path/);
+    assert.throws(() => supervisor.addRepo(plainRepo), /not an initialized Hive repository/);
+  } finally {
+    fs.rmSync(queenRepo, { recursive: true, force: true });
+    fs.rmSync(plainRepo, { recursive: true, force: true });
+  }
+});
+
+test('a repo added at runtime dispatches only after the queen session is registered', async () => {
+  const repo = tempInitializedHiveRepo();
+  try {
+    const calls = [];
+    const supervisor = makeRepoSupervisor({
+      listReady: async () => [{ id: 'c1', role: 'coder', title: 'Do it', scope: [], acceptance: '', goal: 'Do it' }],
+      runCard: async ({ repo: target, card: task }) => {
+        calls.push({ repo: target, id: task?.id });
+        return { id: task?.id, state: 'done' };
+      },
+    });
+    supervisor.addRepo(repo);
+    await supervisor.tick();
+    assert.equal(calls.length, 0, 'no queen session: no dispatch');
+    assert.equal(supervisor.status().repos[0].waiting, 'no-queen-session');
+
+    supervisor.setQueenSession('queen-session');
+    await supervisor.tick();
+    assert.deepEqual(calls, [{ repo, id: 'c1' }], 'registered repo + queen session dispatches');
+    assert.equal(supervisor.status().repos[0].repo, repo);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

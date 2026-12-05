@@ -10,6 +10,7 @@ import {
   recordQueenBoundaryViolation,
   QUEEN_BOUNDARY_MESSAGE,
   QUEEN_FORBIDDEN_TOOLS,
+  QUEEN_MUTATING_TOOLS,
 } from '../lib/queen-boundary.js';
 import { appendQueenBoundaryViolation, QUEEN_BOUNDARY_KIND, readEvents } from '../lib/events.js';
 import { HiveSupervisor } from '../lib/supervisor.js';
@@ -48,7 +49,7 @@ test('the guard only applies to the registered queen Session and the three tools
     onViolation: () => { calls += 1; },
   });
 
-  assert.equal(guard(execution('bash')), undefined, 'ordinary tools are allowed');
+  assert.equal(guard(execution('read')), undefined, 'read-only tools are allowed');
   assert.equal(guard(execution('subagent', 'worker-session')), undefined, 'workers keep subagent tools');
   assert.equal(guard(execution('subagent', 'other-session')), undefined, 'other sessions are not the queen');
   assert.equal(calls, 0);
@@ -271,5 +272,48 @@ test('resolveCwd can supply the cwd when the Session header has none', () => {
     );
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+test('the guard vetoes queen mutation tools but keeps read-only tools', () => {
+  const repo = queenRepo();
+  try {
+    const guard = createQueenBoundaryGuard({ queenSession: { sessionId: 'queen-session' } });
+    const session = (name) => sessionExecution(name, { sessionId: 'queen-session', cwd: repo });
+    for (const tool of ['write', 'edit', 'bash', 'apply_patch', 'notebook_edit', 'run_code', 'office_render']) {
+      const denial = guard(session(tool));
+      assert.ok(denial !== undefined, tool + ' must be denied for the queen');
+      assert.match(denial.reason, /女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor/);
+      assert.match(denial.reason, new RegExp(tool));
+    }
+    for (const tool of ['read', 'grep', 'glob', 'web_search', 'hive_tasks', 'hive_board', 'list_agents']) {
+      assert.equal(guard(session(tool)), undefined, tool + ' must stay allowed for the queen');
+    }
+    assert.ok(QUEEN_MUTATING_TOOLS.includes('write'));
+    assert.ok(QUEEN_MUTATING_TOOLS.includes('bash'));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('worker and unrelated Sessions may use mutation tools', () => {
+  const repo = queenRepo();
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-mutation-plain-'));
+  try {
+    const guard = createQueenBoundaryGuard({ queenSession: { sessionId: 'queen-session' } });
+    for (const tool of ['write', 'edit', 'bash']) {
+      assert.equal(
+        guard(sessionExecution(tool, { sessionId: 'worker', cwd: repo, origin: 'subagent' })),
+        undefined,
+        'worker ' + tool + ' must be allowed',
+      );
+      assert.equal(
+        guard(sessionExecution(tool, { sessionId: 'other-chat', cwd: plain })),
+        undefined,
+        'uninitialized other Session ' + tool + ' must be allowed',
+      );
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(plain, { recursive: true, force: true });
   }
 });

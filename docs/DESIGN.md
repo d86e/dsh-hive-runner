@@ -50,6 +50,7 @@ Response:
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
+  "repoCount": 1,
   "repos": [
     {
       "repo": "/abs/repo",
@@ -104,6 +105,9 @@ Response:
   against `live`).
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or
   last drain.
+- `repos` / `repoCount` — the repositories the supervisor currently tracks; this is the
+  status-visible registry the panel renders. Runtime additions go through
+  `hiveSupervisor.addRepo(repo)` (absolute path, initialized Hive repository, idempotent).
 - `queenSessionId` — the queen conversation registered by the panel **or detected by
   the queen tool guard** when an ordinary initialized-repo Session calls a subagent
   tool; agents are parented to that Session while its Agent is live. `waiting` is
@@ -152,7 +156,10 @@ Body: `{ "sessionId": "<live queen Session id>" }`.
 
 - Registers the queen conversation that parents task agents. The panel calls this
   when its init/queen activation succeeds (or calls the `hiveSupervisor`
-  service's `setQueenSession()` from the host side). Registration is in-memory;
+  service's `setQueenSession()` from the host side). The same activation calls
+`hiveSupervisor.addRepo(cwd)` for the initialized repository (idempotent, absolute path
+required; an uninitialized path is rejected), so a repo outside `config.repos` appears in
+`status.repos` without a restart. Registration is in-memory;
   after a plugin restart the next panel access re-registers it.
 - Until registration the supervisor does not dispatch: `status` reports
   `waiting: "no-queen-session"` per repository and at the top level. This is a
@@ -288,8 +295,15 @@ needed and is not implemented.
 `lib/queen-boundary.js` registers one global guard from `apply()` inside a
 `ctx.effect`:
 
-- predicate: the tool name is `subagent`, `subagent_fork` or `subagent_claude_code`, and
-  the calling Session is a queen in one of two ways:
+- predicate: the tool is in one of two classes — delegation (`subagent`,
+  `subagent_fork`, `subagent_claude_code`) or mutation (the explicit
+  `QUEEN_MUTATING_TOOLS` list: `write`/`edit`/`apply_patch`/`str_replace_editor`,
+  `bash`/`pwsh`/`run_code`, notebook editors, `create_worktree`, `office_*`, `ralph*`,
+  `terminal_*`, and common aliases). Read-only tools (`read`, `grep`, `glob`,
+  `web_*`, `hive_*`, `list_agents`, ...) are not in the list and stay allowed.
+  DSH does not expose a mutability bit on a tool execution, so the name list is
+  explicit and must be extended when a new mutation tool is composed. The calling
+  Session is a queen in one of two ways:
   1. `exec.agent.session.id` equals the registered `queenSessionId` (legacy/explicit
      panel registration), or
   2. it is an ordinary **non-worker** Session whose cwd contains
@@ -301,8 +315,8 @@ needed and is not implemented.
 - when path 2 recognizes a Session, the guard calls the supervisor's
   `setQueenSession()` (idempotent) so the panel can display it and future workers
   use it as parent;
-- denial: `女王不改代码，请用 hive_tasks 建任务（检测到 <tool> 调用，已拦截；请把工作
-  拆成任务卡并交给 hive_tasks。）`, with `info.code = QUEEN_BOUNDARY_VIOLATION`;
+- denial: `女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor（检测到 <tool>
+  调用，已拦截）`, with `info.code = QUEEN_BOUNDARY_VIOLATION`;
 - the attempt is appended to `<repo>/.hive/events.jsonl` as
   `{ ts, actor: "hive-runner", kind: "queen_boundary_violation", tool, message,
   "sessionId" }` through `appendQueenBoundaryViolation`;
@@ -315,7 +329,9 @@ needed and is not implemented.
   queen Session; worker/child Sessions and their own subagent tools are unaffected
   (PTC nested tool calls share the same pipeline and are covered by the predicate).
 
-Tests: `test/queen-boundary.test.js` covers all three vetoed tools, the queen-only
+Tests: `test/queen-boundary.test.js` covers all three delegation tools and the
+mutation tools (write/edit/bash/notebook/run_code denied; read/grep/web/hive allowed),
+the queen-only
 predicate, cwd-role detection and auto-registration, `/queen off` suppression,
 uninitialized repositories, worker/other Sessions, the durable event, the anomaly and
 the status counters; `test/queen-boundary-dispatch.test.js` proves supervisor dispatch

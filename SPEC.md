@@ -61,6 +61,7 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
+  "repoCount": 1,
   "repos": [
     {
       "repo": "/abs/repo",
@@ -114,6 +115,9 @@ wrong method -> `405` (`hive/method-not-allowed`).
   immediately.
 - `roles[role].queued` — fetched tasks waiting for a slot; they do not count as live.
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or last drain.
+- `repos` / `repoCount` — the status-visible repository registry. `hiveSupervisor.addRepo(repo)`
+  adds one at runtime (absolute path, must be an initialized Hive repository; idempotent;
+  rejects a relative or uninitialized path).
 - `queenSessionId` — the queen conversation registered by the panel; agents are
   parented to that Session while it is live (see §8). `waiting` is
   `"no-queen-session"` until that registration happens.
@@ -232,7 +236,10 @@ deployment policy with the repository pinned as the workspace root.
 Every task agent is parented to the **queen conversation**: the Session where the
 panel was initialised and the queen took over. The panel registers that Session id
 with the supervisor (`POST /api/hive-runner?op=queen { sessionId }` or
-`hiveSupervisor.setQueenSession()`); the registration lives in plugin memory and the
+`hiveSupervisor.setQueenSession()`); the same activation calls
+`hiveSupervisor.addRepo(cwd)` for the initialized repository (absolute, validated,
+idempotent) so it appears in `status.repos` and is supervised without a restart. The
+registration lives in plugin memory and the
 next panel access re-registers it after a restart. Before registration the supervisor
 does not dispatch: the round is skipped and status reports
 `waiting: "no-queen-session"` (a startup-order hint, not an error). While the
@@ -349,10 +356,13 @@ DSH's `ctx.tools.guard` lets a plugin veto a tool call after pre-execute policy 
 before the body. The runner registers one global guard. A Session is recognized as
 queen when its id equals `queenSessionId` **or** it is an ordinary non-worker Session
 whose cwd contains `.hive/roles/queen.md`; an explicit latest `/queen off` command event
-suppresses the veto for that Session (`/queen on` re-enables it). For the tool
-`subagent`, `subagent_fork` or `subagent_claude_code` the call fails with
-`女王不改代码，请用 hive_tasks 建任务（检测到 <tool> 调用，已拦截...）`; the body never
-runs. The attempt is appended to `<repo>/.hive/events.jsonl` with
+suppresses the veto for that Session (`/queen on` re-enables it). Two tool classes are
+vetoed: delegation (`subagent`, `subagent_fork`, `subagent_claude_code`) and mutation
+(an explicit `QUEEN_MUTATING_TOOLS` name list: write/edit/apply_patch/str_replace_editor,
+bash/pwsh/run_code, notebook/office/terminal/ralph/create_worktree and common aliases).
+Read-only tools (read/grep/glob/web_*/hive_*/list_agents/...) stay allowed. The call
+fails with `女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor（检测到 <tool>
+调用，已拦截）`; the body never runs. The attempt is appended to `<repo>/.hive/events.jsonl` with
 `kind: "queen_boundary_violation"` (`ts`, `actor`, `tool`, `message`, `sessionId`),
 pushed as a `queen-boundary-violation` anomaly so the digest reaches the queen, and
 counted in status (`queenBoundaryViolations`, `lastQueenBoundaryViolation`). A cwd-

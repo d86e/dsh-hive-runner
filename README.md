@@ -102,10 +102,13 @@ she must act on. The authoritative contract is `<repo>/.hive/roles/queen.md` (wr
 The tool surface keeps the boundary: none of the queen's tools claims or finishes a task
 (`hive-tasks claim` / `done` belong to agents and the supervisor), and none edits or
 commits code. The boundary is enforced, not just documented: the runner registers a
-DSH `ctx.tools.guard`, so a queen Session calling `subagent`, `subagent_fork` or
-`subagent_claude_code` directly gets a failed tool result telling her
-`女王不改代码，请用 hive_tasks 建任务`, and the attempt is recorded as a
-`queen_boundary_violation` event (with an anomaly digest for self-correction). The
+DSH `ctx.tools.guard`, so a queen Session calling a delegation tool (`subagent`,
+`subagent_fork`, `subagent_claude_code`) or a mutation tool (`write`, `edit`, `bash`,
+`apply_patch`, notebook/office/terminal/run_code tools, ...) directly gets a failed
+tool result telling her `女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor`;
+read-only tools (`read`, `grep`, `glob`, `web_*`, `hive_*`, `list_agents`, ...) stay
+available. The attempt is recorded as a `queen_boundary_violation` event (with an
+anomaly digest for self-correction). The
 guard recognizes the queen by registration or by an ordinary chat Session whose cwd
 is a Hive-initialized repository (`.hive/roles/queen.md`), so it works without the
 panel; `/queen off` explicitly exempts that Session, and detection registers it

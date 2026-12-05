@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [Unreleased]
+
+### Added
+
+- `hiveSupervisor.addRepo(repo)` registers a repository at runtime: the path must be
+  absolute and initialized (a Hive `refs/hive/v1` namespace, or
+  `.hive/roles/queen.md`/`.hive/config.json`); registration is idempotent and the
+  repository immediately appears in `status().repos` / `status().repoCount`. Panel
+  queen activation calls it for the initialized Session cwd, so a repository outside
+  the static config starts being supervised without a restart. Relative or
+  uninitialized paths are rejected.
+- The queen tool boundary now also vetoes mutation tools (write/edit/bash/apply_patch/
+  notebook/office/terminal/run_code/...): the queen gets
+  `女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor`, the attempt is recorded
+  as `queen_boundary_violation`, and read-only tools (read/grep/glob/web_*/hive_*/
+  list_agents) stay allowed. DSH has no mutability bit on a tool execution, so
+  `QUEEN_MUTATING_TOOLS` is an explicit name list.
+
 ## [1.0.7] - 2026-12-05
 
 ### Diagnostics
