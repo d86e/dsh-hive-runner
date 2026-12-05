@@ -44,6 +44,6 @@ test('split validates every replacement card title before creating any card', ()
 
 test('the hive_tasks tool description carries the title rule for the model', async () => {
   const source = await import('node:fs').then((fs) => fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8'));
-  assert.match(source, /TITLE RULE \(enforced for add\/edit\/split cards\)/);
+  assert.match(source, /TITLE RULE \(enforced for add\/edit\/split tasks\)/);
   assert.match(source, /never 『ai\/A5：实现背景音乐生成』/);
 });

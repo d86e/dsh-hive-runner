@@ -23,12 +23,19 @@ iterations of the plugin before this repository was published.
   `fix`-tagged tasks (no fix exception).
 - Checkpoint delivery state is persisted in `<repo>/.hive/checkpoint-state.json`;
   a restart does not re-send the same checkpoint signature.
+- Every tick top-ups an in-flight drain from the current ready list, so newly-ready
+  tasks are dispatched without waiting for a wake; capacity rejections are retried
+  on the next tick. Status exposes `readyCount` and the queued task details.
+- Model-facing tool descriptions, parameter descriptions and error messages use
+  task/tasks wording instead of card/cards (identifier names such as cardId and
+  card-failed are retained).
 
 ### Tests
 
 - per-tick dead-worker recovery, committed acceptance/done, foreign/expired claim
   release, paused resume reconciliation, freeze/top-up stop, checkpoint restart
-  dedupe and heartbeat-not-liveness; 333 tests pass.
+  dedupe, heartbeat-not-liveness, in-flight top-up, capacity retry and model-copy
+  wording; 337 tests pass.
 
 ## [1.0.31] - 2026-12-06
 

@@ -306,7 +306,8 @@ test('one repository never runs two drains at once', async () => {
   assert.equal(h.status().inFlight, true);
   const second = h.supervisor.tick();
   await Promise.resolve();
-  assert.equal(h.readyCalls.length, 1);
+  assert.equal(h.readyCalls.length, 2, 'in-flight tick performs a top-up refresh');
+  assert.equal(gate.started.length, 1, 'still only one drain/worker starts');
 
   gate.releaseAll();
   await Promise.all([first, second]);
@@ -1094,7 +1095,7 @@ test('top-up does not bypass freeze mode', async () => {
   let ready = [card('c1')];
   const active = [];
   const starts = [];
-  let release;
+  const releases = [];
   const supervisor = new HiveSupervisor({
     repos: [REPO],
     ...ROLE_DEFAULTS,
@@ -1108,7 +1109,7 @@ test('top-up does not bypass freeze mode', async () => {
     runCard: async ({ card: task }) => {
       starts.push(task.id);
       active.push({ cardId: task.id, role: task.role });
-      await new Promise((resolve) => { release = resolve; });
+      await new Promise((resolve) => { releases.push(resolve); });
       active.splice(0, active.length);
       return { state: 'done' };
     },
@@ -1121,7 +1122,7 @@ test('top-up does not bypass freeze mode', async () => {
   supervisor.wake(REPO);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(starts, ['c1'], 'freeze also stops the top-up path');
-  release();
+  for (const release of releases) release();
   await first;
 });
 
@@ -1185,4 +1186,79 @@ test('claim reconciliation runs on every tick, not only the first', async () => 
   await supervisor.tick();
   await supervisor.tick();
   assert.equal(calls, 2, 'reconciliation is per-tick');
+});
+
+test('an in-flight tick fills newly ready slots instead of waiting for a wake', async () => {
+  let ready = [card('c1')];
+  const active = [];
+  const starts = [];
+  const releases = [];
+  const supervisor = new HiveSupervisor({
+    repos: [REPO],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: 'queen-default' },
+    now: () => T0,
+    logger: false,
+    listReady: async () => ready,
+    listAll: async () => ready,
+    activeRuns: () => active,
+    runCard: async ({ card: task }) => {
+      starts.push(task.id);
+      active.push({ cardId: task.id, role: task.role });
+      await new Promise((resolve) => { releases.push(resolve); });
+      active.splice(0, active.length);
+      return { state: 'done' };
+    },
+  });
+  const first = supervisor.tick();
+  for (let attempt = 0; attempt < 100 && starts.length === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.deepEqual(starts, ['c1']);
+  ready = [...ready, card('c2')];
+  await supervisor.tick();
+  for (let attempt = 0; attempt < 100 && starts.length < 2; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.deepEqual(starts, ['c1', 'c2'], 'tick top-up dispatches new ready cards while the first drain is in flight');
+  const status = supervisor.status().repos[0];
+  assert.equal(status.readyCount, 2);
+  assert.equal(status.workers.length, 2);
+  assert.equal(status.queue.length, 1, 'the original in-flight item remains visible');
+  for (const release of releases) release();
+  await first;
+});
+
+test('a capacity rejection is retried by the next tick top-up', async () => {
+  let ready = [card('c1')];
+  const active = [];
+  const attempts = [];
+  const releases = [];
+  const capacity = new Error('subagent limit reached');
+  capacity.code = 'ACTIVATION_LIMIT_REACHED';
+  capacity.capacity = true;
+  const supervisor = new HiveSupervisor({
+    repos: [REPO],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: 'queen-default' },
+    now: () => T0,
+    logger: false,
+    listReady: async () => ready,
+    listAll: async () => ready,
+    activeRuns: () => active,
+    runCard: async ({ card: task }) => {
+      attempts.push(task.id);
+      if (task.id === 'c2' && attempts.filter((id) => id === 'c2').length === 1) throw capacity;
+      active.push({ cardId: task.id, role: task.role });
+      await new Promise((resolve) => { releases.push(resolve); });
+      active.splice(0, active.length);
+      return { state: 'done' };
+    },
+  });
+  const first = supervisor.tick();
+  for (let attempt = 0; attempt < 100 && attempts.length === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  ready = [...ready, card('c2')];
+  await supervisor.tick();
+  for (let attempt = 0; attempt < 100 && attempts.filter((id) => id === 'c2').length < 1; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  await supervisor.tick();
+  for (let attempt = 0; attempt < 100 && attempts.filter((id) => id === 'c2').length < 2; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.equal(attempts.filter((id) => id === 'c2').length, 2, 'capacity rejection is retried');
+  for (const release of releases) release();
+  await first;
 });
