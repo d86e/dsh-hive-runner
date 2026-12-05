@@ -51,6 +51,10 @@ Response:
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
   "pendingCheckpoints": 0,
+  "queenTools": ["hive_arch_review", "run_code"],
+  "queenToolsSessionId": "queen-session-id",
+  "queenToolsListedAt": "2026-12-05T09:00:00.000Z",
+  "queenToolsError": null,
   "repoCount": 1,
   "claimedButOrphaned": 0,
   "workerSessionIds": ["worker-session-id"],
@@ -113,6 +117,10 @@ Response:
   last drain.
 - `pendingCheckpoints` — progress checkpoints queued while no live queen Session was
   available; the next patrol/queen registration flushes them.
+- `queenTools` — one-shot diagnostic: the tool schema names visible to the registered
+  queen Agent (`ctx.tools.schemas(agent)`), plus `queenToolsSessionId`,
+  `queenToolsListedAt` and `queenToolsError`. Under the PTC preset the model-facing
+  request only exposes `run_code`; this list proves `hive_*` bindings exist inside it.
 - `repos` / `repoCount` — the repositories the supervisor currently tracks; this is the
   status-visible registry the panel renders. Runtime additions go through
   `hiveSupervisor.addRepo(repo)` (absolute path, initialized Hive repository, idempotent).
@@ -345,6 +353,28 @@ invalidate it); a failing `hive-tasks list` backs off for 15 seconds. Without a 
 queen Session the checkpoint is kept in the controller's pending list (status
 `pendingCheckpoints`) and flushed by the next patrol or queen registration; it never
 falls through to an anomaly digest.
+
+### Tool visibility diagnostic and host fallback
+
+Under the PTC preset the model-facing request declares only `run_code`; the plugin's
+`hive_*` tools are still registered globally by `apply()` and are visible to the agent
+as schemas inside `run_code` (`tool/ptc-dispatch-start` events for `hive_arch_review`
+prove this on the live queen session). The 1.0.11 queen saw `run_code` denied by an
+earlier version of the boundary guard and concluded that no tools existed; 1.0.12
+allows `run_code`, and its nested `write`/`bash` calls remain vetoed. No per-agent
+registration path change is needed for a correctly mounted plugin.
+
+To make this observable, the plugin lists `ctx.tools.schemas(queenAgent)` once per
+registered queen Session, logs the names, and exposes them as `queenTools` /
+`queenToolsSessionId` / `queenToolsListedAt` / `queenToolsError` in status. If the
+agent is not live yet, the patrol retries the listing; the log line is
+`queen visible tools (<n>): ...`.
+
+If a queen Session genuinely cannot reach the tool, the host has a tool-independent
+fallback: `hiveSupervisor.recordArchReview(repo, { card, verdict, findings, summary })`
+writes the same durable `arch_review` event through the shared host writer. The
+`hive_events` tool remains read-only and can verify the event; a host/panel caller can
+also invoke the service method directly.
 
 ### Tool boundary: hard veto through `ctx.tools.guard`
 

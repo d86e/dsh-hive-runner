@@ -835,3 +835,32 @@ test('onGateChange reports a phase advance for the immediate checkpoint path', a
   assert.equal(changes[0].previous.phase, 'no-overall');
   assert.equal(changes[0].gate.phase, 'group');
 });
+test('status exposes the queen tool diagnostic and the host arch-review fallback', async () => {
+  const reviews = [];
+  const h = harness({
+    queenTools: () => ({
+      names: ['hive_arch_review', 'hive_events', 'run_code'],
+      sessionId: 'queen-session',
+      listedAt: '2026-12-05T09:00:00.000Z',
+      error: null,
+    }),
+    archReview: async (repo, review) => {
+      reviews.push({ repo, review });
+      return { kind: 'arch_review', task: review.card, verdict: review.verdict };
+    },
+  });
+  const status = h.supervisor.status();
+  assert.deepEqual(status.queenTools, ['hive_arch_review', 'hive_events', 'run_code']);
+  assert.equal(status.queenToolsSessionId, 'queen-session');
+  assert.equal(status.queenToolsListedAt, '2026-12-05T09:00:00.000Z');
+  assert.equal(status.queenToolsError, null);
+
+  const event = await h.supervisor.recordArchReview('/repo', { card: 'c1', verdict: 'pass', findings: [], summary: 'ok' });
+  assert.equal(event.verdict, 'pass');
+  assert.deepEqual(reviews, [{ repo: '/repo', review: { card: 'c1', verdict: 'pass', findings: [], summary: 'ok' } }]);
+});
+
+test('recordArchReview fails loudly when no host fallback is configured', async () => {
+  const h = harness();
+  await assert.rejects(() => h.supervisor.recordArchReview('/repo', { card: 'c1', verdict: 'pass' }), /not configured/);
+});

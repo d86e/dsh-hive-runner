@@ -62,6 +62,10 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
   "repoCount": 1,
+  "queenTools": ["hive_arch_review", "run_code"],
+  "queenToolsSessionId": "queen-session-id",
+  "queenToolsListedAt": "2026-12-05T09:00:00.000Z",
+  "queenToolsError": null,
   "claimedButOrphaned": 0,
   "workerSessionIds": ["worker-session-id"],
   "repos": [
@@ -122,6 +126,8 @@ wrong method -> `405` (`hive/method-not-allowed`).
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or last drain.
 - `pendingCheckpoints` — progress checkpoints queued while no live queen Session was
   available; the next patrol/queen registration flushes them.
+- `queenTools` — one-shot diagnostic list of tool schema names visible to the registered
+  queen Agent, with `queenToolsSessionId`, `queenToolsListedAt`, `queenToolsError`.
 - `repos` / `repoCount` — the status-visible repository registry. `hiveSupervisor.addRepo(repo)`
   adds one at runtime (absolute path, must be an initialized Hive repository; idempotent;
   rejects a relative or uninitialized path).
@@ -391,6 +397,10 @@ trigger, and the instruction: `评估目标是否达成：未达成请继续拆�
 counts + gate + recent completed ids); a change re-arms it. With no live queen
 Session it stays pending (`status.pendingCheckpoints`) and is flushed by the next
 patrol or queen registration.
+
+A host-side fallback writes the same durable event without the agent tool:
+`hiveSupervisor.recordArchReview(repo, { card, verdict, findings, summary })`; the
+read-only `hive_events` tool verifies the appended event.
 
 ### 8.6.2 Queen tool boundary
 

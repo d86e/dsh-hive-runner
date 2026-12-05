@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.15] - 2026-12-05
+
+### Fixed
+
+- Queen tool visibility is now diagnosed and observable. On queen registration (and
+  retried by the patrol if the agent was not live yet) the plugin lists
+  `ctx.tools.schemas(queenAgent)` once, logs `queen visible tools (<n>): ...`, and
+  exposes `queenTools` / `queenToolsSessionId` / `queenToolsListedAt` /
+  `queenToolsError` in status. Investigation: under PTC the model request declares only
+  `run_code`; the plugin tools are registered globally and are bound inside `run_code`
+  (live session log shows successful `hive_arch_review` PTC dispatches). The earlier
+  "no tools" report came from the boundary guard blocking `run_code` before 1.0.12, not
+  from a per-agent registration failure.
+- Added a tool-independent host fallback:
+  `hiveSupervisor.recordArchReview(repo, { card, verdict, findings, summary })` writes
+  the same durable `arch_review` event through the shared host writer, so a caller can
+  repair reviews when an agent tool is unavailable; `hive_events` verifies it.
+
 ## [1.0.14] - 2026-12-05
 
 ### Fixed

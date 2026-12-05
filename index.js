@@ -105,6 +105,9 @@ export function apply(ctx, config = {}) {
   // POST ?op=queen). Every worker is parented to exactly that Session; before
   // registration the supervisor does not dispatch at all.
   const queenSession = { sessionId: null };
+  // One-shot diagnostic: schema names visible to the queen agent (under PTC the
+  // model sees only run_code, but tools.hive_* exist inside run_code).
+  const queenTools = { names: [], sessionId: null, listedAt: null, error: null };
   /** Queen boundary violations observed by the tool guard (status observability). */
   const queenBoundary = { count: 0, last: null };
   let parentProviderImpl;
@@ -198,6 +201,40 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /**
+   * One-shot diagnostic: list the tool schemas the queen agent actually sees.
+   * Under the PTC preset the model-facing request only exposes run_code; this
+   * listing proves whether hive_* definitions are bound inside run_code.
+   * Logged once per registered queen Session and exposed in status.queenTools.
+   * @param {string} sessionId
+   */
+  function inspectQueenTools(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return;
+    if (queenTools.sessionId === sessionId && queenTools.listedAt !== null) return;
+    let agent;
+    try {
+      agent = ctx.get('agents')?.get?.(sessionId);
+    } catch (error) {
+      queenTools.error = 'queen-agent-lookup-failed';
+      log('warn', 'queen tool listing: agent lookup failed', error);
+      return;
+    }
+    if (agent === undefined) {
+      queenTools.error = 'queen-agent-not-live';
+      return;
+    }
+    try {
+      const names = ctx.tools.schemas(agent).map((tool) => tool.name).sort();
+      queenTools.names = names;
+      queenTools.sessionId = sessionId;
+      queenTools.listedAt = new Date().toISOString();
+      queenTools.error = null;
+      log('info', 'queen visible tools (' + names.length + '): ' + names.join(', '));
+    } catch (error) {
+      queenTools.error = 'schema-listing-failed: ' + (error instanceof Error ? error.message : String(error));
+      log('warn', 'queen tool listing failed', error);
+    }
+  }
   // DSH tools.guard is evaluated after pre-execute policy/approval and before a
   // tool body; returning a denial makes the call fail without executing it.
   // Recognition is registration OR an ordinary initialized-repo Session; a
@@ -247,6 +284,8 @@ export function apply(ctx, config = {}) {
     activeRuns: (repo) => runner.activeRuns(repo),
     queenSession,
     queenBoundary,
+    queenTools: () => queenTools,
+    archReview: (repo, review) => recordArchReviewHost(repo, review),
     readMode: (repo) => commands.mode(repo),
     onAnomaly: (event) => recordAnomaly(event),
     onGateChange: (event) => {
@@ -254,7 +293,8 @@ export function apply(ctx, config = {}) {
         void checkpoint.requestTick({ repo: event.repo }).catch((error) => log('warn', 'checkpoint gate tick failed', error));
       }
     },
-    onQueenSession: () => {
+    onQueenSession: (sessionId) => {
+      inspectQueenTools(sessionId);
       if (patrol !== undefined) patrol.flushPending();
       if (checkpoint !== undefined) checkpoint.flushPending();
     },
@@ -285,6 +325,9 @@ export function apply(ctx, config = {}) {
           log('warn', 'arch review audit failed for ' + repo + ': ' + (error instanceof Error ? error.message : String(error)));
         }
       }
+      // Retry the one-shot tool listing if the panel registered before the agent
+      // was live (status/queenTools then contains an error until this succeeds).
+      if (supervisor.queenSession.sessionId !== null) inspectQueenTools(supervisor.queenSession.sessionId);
       // Progress checkpoints: drained/all-done/gate-advance/idle goals. Delivery
       // is direct; failures stay pending in the checkpoint controller.
       try {
@@ -601,6 +644,39 @@ export function apply(ctx, config = {}) {
     },
   });
 
+  /**
+   * Shared arch-review writer used by the hive_arch_review tool and the
+   * host-side hiveSupervisor.recordArchReview() fallback. Appends the durable
+   * event; never edits the card.
+   * @param {string | undefined} repoArg
+   * @param {{ card?: string, verdict?: string, findings?: string[], summary?: string }} review
+   * @param {{ signal?: AbortSignal, agent?: object }} [exec]
+   * @returns {Promise<object>} the appended event
+   */
+  async function recordArchReviewHost(repoArg, review = {}, exec = {}) {
+    const repo = repoArg === undefined || repoArg === null || repoArg === ''
+      ? resolved.cwd
+      : normalizeRepoKey(String(repoArg));
+    if (repo !== resolved.cwd && !supervisor.hasRepo(repo)) {
+      throw new Error('repo ' + JSON.stringify(repo) + ' is not a configured Hive repository');
+    }
+    const cardId = typeof review.card === 'string' ? review.card.trim() : '';
+    if (cardId === '') throw new Error('hive_arch_review needs card');
+    const card = await commands.show(repo, cardId, {
+      signal: exec?.signal,
+      session: exec?.agent?.session,
+    });
+    if (card === null || card === undefined) throw new Error('no such card: ' + cardId);
+    if (card.state !== 'done') {
+      throw new Error('architecture review runs after acceptance: card ' + card.id + ' is ' + card.state + ', not done');
+    }
+    return appendArchReview(repo, {
+      card: card.id,
+      verdict: review.verdict,
+      findings: review.findings,
+      summary: review.summary,
+    });
+  }
   registerTextTool({
     name: 'hive_arch_review',
     description:
@@ -620,22 +696,7 @@ export function apply(ctx, config = {}) {
       summary: { type: 'string', description: 'One-line summary of the review.' },
     },
     execute: async (args = {}, exec) => {
-      const repo = repoOf(args);
-      if (typeof args.card !== 'string' || args.card.trim() === '') throw new Error('hive_arch_review needs card');
-      const card = await commands.show(repo, args.card.trim(), {
-        signal: exec?.signal,
-        session: exec?.agent?.session,
-      });
-      if (card === null || card === undefined) throw new Error('no such card: ' + args.card);
-      if (card.state !== 'done') {
-        throw new Error('architecture review runs after acceptance: card ' + card.id + ' is ' + card.state + ', not done');
-      }
-      const event = appendArchReview(repo, {
-        card: card.id,
-        verdict: args.verdict,
-        findings: args.findings,
-        summary: args.summary,
-      });
+      const event = await recordArchReviewHost(args.repo, args, exec);
       return jsonText({ ok: true, event });
     },
   });
