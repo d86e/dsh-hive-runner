@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.22] - 2026-12-05
+
+### Fixed
+
+- A running worker batch no longer hides later cards of other roles. `wake(repo)`
+  while a drain is in flight now performs a per-role **top-up** against the current
+  ready list: newly-ready `coder` (or any role) cards are dispatched into that role's
+  free slots immediately instead of waiting for the entire worker batch to finish.
+  Top-up skips active/queued ids, respects `limits.json`/config/default per-role caps,
+  records the new role in `taskRoles`, and retries capacity rejections on the next
+  wake. Status live counts now read the active worker registry, so top-up workers are
+  visible while the original drain is still running.
+
+### Tests
+
+- worker=5 running + coder=6 ready during the same in-flight batch: all six coder
+  cards start in parallel and status reports `roles.coder.live = 6`; 289 tests pass.
+
 ## [1.0.21] - 2026-12-05
 
 ### Fixed

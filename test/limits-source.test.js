@@ -148,3 +148,55 @@ test('an undefined role on a card dispatches with the default adapter/limit', as
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+test('an in-flight worker batch does not block coder cards from top-up dispatch', async () => {
+  const repo = tempRepo({ worker: 20, coder: 20 });
+  try {
+    const limits = new RepoLimits({ ...ROLE_DEFAULTS, defaultRoleConcurrency: 5 });
+    const starts = [];
+    const active = [];
+    const gates = new Map();
+    const release = () => { for (const resolve of gates.values()) resolve(); gates.clear(); };
+    const supervisor = new HiveSupervisor({
+      repos: [repo],
+      ...ROLE_DEFAULTS,
+      defaultRoleConcurrency: 5,
+      limits,
+      queenSession: { sessionId: 'queen-default' },
+      intervalMs: 30_000,
+      idleBackoffMs: 120_000,
+      now: () => T0,
+      logger: false,
+      activeRuns: () => [...active],
+      listReady: async () => ready,
+      runCard: async ({ card }) => {
+        starts.push(card.id);
+        const descriptor = { cardId: card.id, role: card.role, sessionId: 'session-' + card.id };
+        active.push(descriptor);
+        try {
+          await new Promise((resolve) => gates.set(card.id, resolve));
+          return { state: 'done' };
+        } finally {
+          const index = active.indexOf(descriptor);
+          if (index >= 0) active.splice(index, 1);
+        }
+      },
+    });
+    let ready = Array.from({ length: 5 }, (_, index) => ({ id: 'worker-' + String(index + 1), role: 'worker', title: 'W' }));
+    const tickPromise = supervisor.tick();
+    for (let attempt = 0; attempt < 200 && starts.length < 5; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    assert.equal(starts.length, 5, 'worker batch is running');
+
+    ready = [
+      ...ready,
+      ...Array.from({ length: 6 }, (_, index) => ({ id: 'coder-' + String(index + 1), role: 'coder', title: 'C' })),
+    ];
+    supervisor.wake(repo);
+    for (let attempt = 0; attempt < 500 && starts.length < 11; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    assert.equal(starts.filter((id) => id.startsWith('coder-')).length, 6, 'all coder cards top up while workers run');
+    assert.equal(supervisor.status().repos[0].roles.coder.live, 6);
+    release();
+    await tickPromise;
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

@@ -242,6 +242,11 @@ reported in status). File shape:
   agent waits `capacityRetryMs` (default 2000), and retries. Nothing is
   dropped.
 - A role limit of `0` leaves its ready tasks untouched on the Hive board.
+- While one drain is in flight, `wake(repo)` performs a per-role top-up: newly-ready
+  cards of any role are started into that role's free slots immediately, without
+  waiting for the current worker batch. This is how a new `coder` batch starts while
+  `worker` cards are still running; status live counts come from the active worker
+  registry.
 
 ## 5. Supervisor state machine
 
