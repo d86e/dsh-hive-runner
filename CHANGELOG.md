@@ -29,6 +29,10 @@ iterations of the plugin before this repository was published.
   Also verifies the service declaration reaches the round runner's worker prompt.
   274 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.18` on 2026-12-05.
+
 ## [1.0.17] - 2026-12-05
 
 ### Added
