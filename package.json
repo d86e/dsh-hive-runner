@@ -27,7 +27,7 @@
     "check": "node --check index.js && ls lib/*.js | xargs -n 1 node --check"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "*"
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.5"
   },
   "keywords": [
     "dsh",
