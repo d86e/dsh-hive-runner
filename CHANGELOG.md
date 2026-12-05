@@ -7,6 +7,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.20] - 2026-12-05
+
+### Fixed
+
+- Event attribution follows the caller: `hive_tasks`/`hive_intervene`/
+  `hive_arch_review`/`hive_roles`/`hive_lesson_add` calls from a queen Session pass
+  `HIVE_AGENT=queen` to the CLI and write `actor: "queen"` instead of the generic
+  `dsh`; worker completion (`done`/`fail`) writes `worker:<role>`; host actions
+  (service card creation/audit, service events, host arch-review fallback) write
+  `actor: "supervisor"`. Claim identity stays the configured runner identity so
+  restart claim recovery and guard announcements remain consistent; the CLI
+  `HIVE_AGENT` is the same actor for each individual action.
+- Worker completion events no longer inherit the generic configured agent name.
+
+### Tests
+
+- CLI `HIVE_AGENT` attribution for queen/worker/supervisor, round completion
+  attribution `worker:coder`, supervisor-created service card and service event
+  `actor: supervisor`; 281 tests pass.
+
 ## [1.0.19] - 2026-12-05
 
 ### Fixed

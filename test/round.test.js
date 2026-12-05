@@ -1317,3 +1317,17 @@ test('service card dispatch loads the declaration into the worker prompt', async
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('worker completion CLI calls are attributed to worker:<role>', async () => {
+  const { commands, calls } = makeCommands();
+  const { ctx } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+  const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'caller' } });
+  assert.equal(result.state, 'done');
+  const done = calls.find(([name]) => name === 'done');
+  assert.ok(done !== undefined);
+  assert.equal(done[2].agent, 'worker:coder');
+  // Claim identity stays the runner identity so restart recovery still matches.
+  const claim = calls.find(([name]) => name === 'claim');
+  assert.equal(claim[2].agent, 'dsh');
+});

@@ -80,6 +80,7 @@ test('startService writes PID/port metadata and records service_started', async 
     const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
     assert.equal(events.at(-1).kind, 'service_started');
     assert.equal(events.at(-1).service, 'web');
+    assert.equal(events.at(-1).actor, 'supervisor');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -92,7 +93,7 @@ test('auditServices creates a service card when the port is down and records ser
     const added = [];
     const commands = {
       list: async () => [],
-      add: async (target, options) => { added.push(options); return { id: 'svc-1' }; },
+      add: async (target, task, options) => { added.push({ ...task, agent: options?.agent }); return { id: 'svc-1' }; },
       reopen: async () => { throw new Error('should not reopen'); },
     };
     const state = new Set();
@@ -107,9 +108,11 @@ test('auditServices creates a service card when the port is down and records ser
     assert.deepEqual(first.down, ['web']);
     assert.equal(added.length, 1);
     assert.equal(added[0].role, 'service');
+    assert.equal(added[0].agent, 'supervisor', 'patrol-created service cards are host actions');
     assert.ok(added[0].tags.includes('service:web'));
     assert.match(added[0].acceptance, /^curl -sf http:\/\/127\.0\.0\.1:5173/);
     assert.deepEqual(events.map((event) => event.kind), ['service_down']);
+    assert.equal(events[0].actor, 'supervisor', 'service_down is a supervisor action');
 
     await auditServices({ repo, commands, probe: async () => false, state, append: (_repo, event) => events.push(event) });
     assert.equal(added.length, 1, 'no duplicate service card while the same outage persists');

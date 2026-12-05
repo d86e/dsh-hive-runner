@@ -268,6 +268,13 @@ health check; the card can be done while the service keeps running. The patrol r
 records, probes the declared ports, and creates or reopens a service card when a service
 is down, emitting `service_down`/`service_started` events. Commands or ports outside the
 YAML are rejected. `hive_ops action=services` lists declared/running state.
+Event/CLI attribution follows the caller: queen `hive_tasks`/`hive_intervene`/
+`hive_arch_review` actions set `HIVE_AGENT=queen` and write `actor: "queen"`; worker
+completion (`done`/`fail`) sets `HIVE_AGENT=worker:<role>` and writes that actor; host
+actions (service card creation/audit, service events, host arch-review fallback) write
+`actor: "supervisor"`. Claim identity stays the configured runner identity so restart
+claim recovery remains consistent; the CLI `HIVE_AGENT` is the same actor for each
+individual action.
 The queen's tools never claim or finish a task: `hive-tasks claim`/`done` stay with the
 supervisor. `hive tasks rm` is forwarded without `--force`, so a claimed task is refused
 by the CLI instead of being deleted under a live agent. `hive_run_round` refuses to run

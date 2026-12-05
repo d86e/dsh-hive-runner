@@ -204,6 +204,34 @@ export function apply(ctx, config = {}) {
     return null;
   }
 
+  /**
+   * Event/CLI actor for one tool call: queen actions are `queen`, worker
+   * completions `worker:<role>`, host-internal work `supervisor`.
+   * @param {object} [exec]
+   * @returns {string}
+   */
+  function actorFor(exec) {
+    const session = exec?.agent?.session;
+    const sessionId = session?.id;
+    if (typeof sessionId === 'string' && sessionId !== '') {
+      try {
+        if (supervisor.isQueenSession(sessionId)) return 'queen';
+      } catch {
+        // Continue with cwd/worker detection.
+      }
+      const cwd = resolveQueenBoundaryCwd(exec?.agent, session);
+      if (typeof cwd === 'string' && cwd !== '' && hasQueenRole(cwd)) return 'queen';
+      try {
+        const worker = supervisor.workerForSession(sessionId);
+        if (worker !== null && typeof worker.role === 'string' && worker.role !== '') {
+          return 'worker:' + worker.role;
+        }
+      } catch {
+        // Fall through to the configured identity.
+      }
+    }
+    return typeof resolved.agent === 'string' && resolved.agent !== '' ? resolved.agent : 'worker';
+  }
   /** Idempotently register a cwd-recognized queen so the panel can show it. */
   function registerDetectedQueen(sessionId, cwd) {
     try {
@@ -602,7 +630,7 @@ export function apply(ctx, config = {}) {
     },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
-      const options = { signal: exec?.signal, session: exec?.agent?.session };
+      const options = { signal: exec?.signal, session: exec?.agent?.session, agent: actorFor(exec) };
       const action = String(args.action ?? '');
       if (action === 'list') {
         const cards = await commands.list(repo, { state: args.state, role: args.role }, options);
@@ -715,9 +743,13 @@ export function apply(ctx, config = {}) {
     }
     const cardId = typeof review.card === 'string' ? review.card.trim() : '';
     if (cardId === '') throw new Error('hive_arch_review needs card');
+    const actor = typeof review.actor === 'string' && review.actor !== ''
+      ? review.actor
+      : (exec?.agent === undefined ? 'supervisor' : actorFor(exec));
     const card = await commands.show(repo, cardId, {
       signal: exec?.signal,
       session: exec?.agent?.session,
+      agent: actor,
     });
     if (card === null || card === undefined) throw new Error('no such card: ' + cardId);
     if (card.state !== 'done') {
@@ -728,6 +760,7 @@ export function apply(ctx, config = {}) {
       verdict: review.verdict,
       findings: review.findings,
       summary: review.summary,
+      actor,
     });
   }
   registerTextTool({
@@ -779,20 +812,21 @@ export function apply(ctx, config = {}) {
         queen = false;
       }
       if (!queen) throw new Error('hive_ops 仅女王可用');
+      const actor = actorFor(exec);
       const repo = repoOf(args);
       const policy = loadOpsPolicy(repo);
       let plan;
       try {
         plan = planOpsAction(args.action, args.args, { repo, policy });
       } catch (error) {
-        try { appendEvent(repo, opsDeniedEvent(repo, args.action, args.args, error, sessionId)); } catch { /* primary error wins */ }
+        try { appendEvent(repo, opsDeniedEvent(repo, args.action, args.args, error, sessionId, actor)); } catch { /* primary error wins */ }
         throw error;
       }
       const appendHostEvent = (fields = {}) => {
         try {
           appendEvent(repo, {
             ts: new Date().toISOString(),
-            actor: 'hive-runner',
+            actor,
             kind: 'hive_ops',
             action: plan.action,
             args: args.args ?? null,
@@ -809,6 +843,7 @@ export function apply(ctx, config = {}) {
             repo,
             argv: plan.argv,
             action: plan.action,
+            actor,
             validate: false,
             run: opsRun,
             session,
@@ -856,7 +891,7 @@ export function apply(ctx, config = {}) {
         return jsonText({ ok: true, action: plan.action, repo, ...result });
       } catch (error) {
         if (error?.opsEventRecorded !== true) {
-          try { appendEvent(repo, opsDeniedEvent(repo, args.action, args.args, error, sessionId)); } catch { /* primary error wins */ }
+          try { appendEvent(repo, opsDeniedEvent(repo, args.action, args.args, error, sessionId, actor)); } catch { /* primary error wins */ }
         }
         throw error;
       }
@@ -899,7 +934,7 @@ export function apply(ctx, config = {}) {
         scope: args.scope,
         evidence: args.evidence,
         status: args.status,
-      }, { signal: exec?.signal, session: exec?.agent?.session });
+      }, { signal: exec?.signal, session: exec?.agent?.session, agent: actorFor(exec) });
       return jsonText({ ok: true, output });
     },
   });
@@ -939,7 +974,7 @@ export function apply(ctx, config = {}) {
     },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
-      const options = { signal: exec?.signal, session: exec?.agent?.session };
+      const options = { signal: exec?.signal, session: exec?.agent?.session, agent: actorFor(exec) };
       const action = String(args.action ?? '');
       if (action === 'list') return jsonText(await commands.rolesList(repo, options));
       if (action === 'add') {
@@ -1033,7 +1068,8 @@ export function apply(ctx, config = {}) {
     },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
-      const options = { signal: exec?.signal, session: exec?.agent?.session };
+      const actor = actorFor(exec);
+      const options = { signal: exec?.signal, session: exec?.agent?.session, agent: actor };
       const action = String(args.action ?? '');
       const cardId = typeof args.card === 'string' ? args.card.trim() : '';
       if (cardId === '') throw new Error('hive_intervene needs card');
@@ -1133,6 +1169,7 @@ export function apply(ctx, config = {}) {
         newCards,
         removed,
         sessionId: args.sessionId,
+        actor,
       });
       const events = readEvents(repo, { limit: 500 });
       const count = interventionCounts(events).get(cardId) ?? 1;
