@@ -25,6 +25,10 @@ iterations of the plugin before this repository was published.
 - worker=5 running + coder=6 ready during the same in-flight batch: all six coder
   cards start in parallel and status reports `roles.coder.live = 6`; 289 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.22` on 2026-12-05.
+
 ## [1.0.21] - 2026-12-05
 
 ### Fixed
