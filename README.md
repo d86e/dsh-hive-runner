@@ -107,6 +107,9 @@ DSH `ctx.tools.guard`, so a queen Session calling `subagent`, `subagent_fork` or
 `女王不改代码，请用 hive_tasks 建任务`, and the attempt is recorded as a
 `queen_boundary_violation` event (with an anomaly digest for self-correction). Task
 metadata (add/reopen/retry/rm), roles and lessons are coordination state, not code.
+The veto covers only the queen's own tool calls: supervisor dispatch
+(`ctx.subagents.startActivation`) and a worker's own subagent calls are not tool
+calls and remain allowed.
 
 ### When the queen hears from the supervisor
 

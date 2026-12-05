@@ -17,8 +17,9 @@ iterations of the plugin before this repository was published.
   `女王不改代码，请用 hive_tasks 建任务`, the attempt is appended to
   `<repo>/.hive/events.jsonl` as `queen_boundary_violation`, pushed as a
   `queen-boundary-violation` anomaly digest, and counted in status
-  (`queenBoundaryViolations` / `lastQueenBoundaryViolation`). Workers keep their
-  subagent tools.
+  (`queenBoundaryViolations` / `lastQueenBoundaryViolation`). The veto covers only
+  the queen's own tool calls: supervisor dispatch via `ctx.subagents.startActivation`
+  and a worker's own subagent calls are not tool calls and keep working.
 ### Published
 
 - npm: `dsh-hive-runner@1.0.1` on 2026-12-05.

@@ -353,8 +353,10 @@ equals `queenSessionId` and the tool is `subagent`, `subagent_fork` or
 runs. The attempt is appended to `<repo>/.hive/events.jsonl` with
 `kind: "queen_boundary_violation"` (`ts`, `actor`, `tool`, `message`, `sessionId`),
 pushed as a `queen-boundary-violation` anomaly so the digest reaches the queen, and
-counted in status (`queenBoundaryViolations`, `lastQueenBoundaryViolation`). Workers
-and other Sessions keep their subagent tools.
+counted in status (`queenBoundaryViolations`, `lastQueenBoundaryViolation`). The
+guard sees model-requested tool executions only; supervisor dispatch through
+`ctx.subagents.startActivation` and a worker's own subagent calls do not pass through
+it, so the swarm and worker delegation keep working.
 
 ## 8.7 Gates and release readiness
 

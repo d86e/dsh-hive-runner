@@ -297,8 +297,11 @@ needed and is not implemented.
 - it also becomes a `queen-boundary-violation` anomaly, so the coalesced anomaly digest
   tells the queen to self-correct; `status` exposes `queenBoundaryViolations` and
   `lastQueenBoundaryViolation`;
-- worker/child Sessions are unaffected, and PTC nested calls go through the same
-  pipeline, so they are covered too.
+- it only vetoes **model-requested tool calls from the queen Session**. The
+  supervisor's swarm dispatch (`ctx.subagents.startActivation`) is a service call,
+  not a tool execution, so it bypasses `tools.guard` and keeps working from the same
+  queen Session; worker/child Sessions and their own subagent tools are unaffected
+  (PTC nested tool calls share the same pipeline and are covered by the predicate).
 
 Tests: `test/queen-boundary.test.js` covers all three vetoed tools, the queen-only
 predicate, the durable event, and the status counters.
