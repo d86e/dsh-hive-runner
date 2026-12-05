@@ -345,3 +345,25 @@ test('a panel action=pause with repoPath reaches supervisor.pause', async () => 
   assert.equal(body.repo.pausedReason, 'panel pause');
   assert.equal(supervisor.status().repos[0].paused, true);
 });
+test('op=queen-off clears the queen and the repo can be registered again', async () => {
+  const supervisor = makeSupervisor();
+  supervisor.setQueenSession('queen-1', REPO);
+  const off = await call(supervisor, HIVE_RUNNER_PATH + '?op=queen-off', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ repo: REPO, sessionId: 'queen-1' }),
+  });
+  assert.equal(off.status, 200);
+  const offBody = await off.json();
+  assert.deepEqual(offBody.queens, []);
+  assert.equal(offBody.repos.find((entry) => entry.repo === REPO).unmanaged, true);
+  assert.equal(supervisor.queenFor(REPO), null);
+
+  const on = await call(supervisor, HIVE_RUNNER_PATH + '?op=queen', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ repo: REPO, sessionId: 'queen-2' }),
+  });
+  assert.equal(on.status, 200);
+  assert.deepEqual((await on.json()).queens, [{ repo: REPO, sessionId: 'queen-2' }]);
+});

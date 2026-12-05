@@ -877,3 +877,89 @@ test('pause aborts live workers through the injected pauseWorkers hook and resum
   assert.equal(status.paused, false);
   assert.equal(status.state, 'idle');
 });
+test('clearQueenSession removes the repo queen, marks it unmanaged and allows re-registration', () => {
+  const supervisor = new HiveSupervisor({ repos: [REPO], ...ROLE_DEFAULTS, logger: false, listReady: async () => [], runCard: async () => ({}) });
+  supervisor.setQueenSession('queen-1', REPO);
+  assert.deepEqual(supervisor.status().queens, [{ repo: REPO, sessionId: 'queen-1' }]);
+  const cleared = supervisor.clearQueenSession(REPO, 'queen-1');
+  assert.deepEqual(cleared.queens, []);
+  const repo = cleared.repos.find((entry) => entry.repo === REPO);
+  assert.equal(repo.unmanaged, true);
+  assert.equal(repo.waiting, 'no-queen-session');
+  assert.equal(supervisor.queenFor(REPO), null);
+  // Idempotent and reversible.
+  supervisor.clearQueenSession(REPO, 'queen-1');
+  supervisor.setQueenSession('queen-2', REPO);
+  assert.equal(supervisor.queenFor(REPO), 'queen-2');
+  assert.deepEqual(supervisor.status().queens, [{ repo: REPO, sessionId: 'queen-2' }]);
+});
+
+test('tick aborts a worker whose card disappeared or was superseded', async () => {
+  let tasks = [];
+  const aborted = [];
+  const anomalies = [];
+  const supervisor = new HiveSupervisor({
+    repos: [REPO],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: 'queen-default' },
+    now: () => T0,
+    logger: false,
+    listReady: async () => [],
+    listAll: async () => tasks,
+    activeRuns: () => [{ cardId: 'c1', role: 'worker' }],
+    abortWorker: (repo, cardId, reason) => { aborted.push({ repo, cardId, reason }); return { aborted: true }; },
+    onAnomaly: (event) => anomalies.push(event),
+    runCard: async () => ({ state: 'done' }),
+  });
+  await supervisor.tick();
+  assert.deepEqual(aborted, [{ repo: REPO, cardId: 'c1', reason: 'task missing' }]);
+  assert.equal(anomalies.at(-1).kind, 'worker-aborted');
+  assert.equal(anomalies.at(-1).detail, 'task missing');
+
+  aborted.length = 0;
+  tasks = [{ id: 'c1', state: 'claimed', superseded: true }];
+  const supervisor2 = new HiveSupervisor({
+    repos: [REPO],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: 'queen-default' },
+    now: () => T0,
+    logger: false,
+    listReady: async () => [],
+    listAll: async () => tasks,
+    activeRuns: () => [{ cardId: 'c1', role: 'worker' }],
+    abortWorker: (repo, cardId, reason) => { aborted.push({ repo, cardId, reason }); return { aborted: true }; },
+    runCard: async () => ({ state: 'done' }),
+  });
+  await supervisor2.tick();
+  assert.deepEqual(aborted, [{ repo: REPO, cardId: 'c1', reason: 'task superseded' }]);
+});
+test('pause freezes recovery and resume relaunches claimed cards without re-claiming', async () => {
+  let recovered = 0;
+  const runCards = [];
+  const pausedWorkers = [];
+  const tasks = [{ id: 'c1', state: 'claimed', owner: 'dsh', role: 'coder', superseded: false }];
+  const supervisor = new HiveSupervisor({
+    repos: [REPO],
+    ...ROLE_DEFAULTS,
+    queenSession: { sessionId: 'queen-default' },
+    claimAgent: 'dsh',
+    now: () => T0,
+    logger: false,
+    listReady: async () => [],
+    listAll: async () => tasks,
+    listClaimed: async () => tasks,
+    recoverOrphans: async () => { recovered += 1; return { orphans: [], recovered: [], failed: [] }; },
+    pauseWorkers: (repo, reason) => { pausedWorkers.push({ repo, reason }); return { aborted: ['c1'] }; },
+    runCard: async ({ card, claimed, resumed }) => { runCards.push({ id: card.id, claimed, resumed }); return { state: 'done' }; },
+  });
+  supervisor.pause(REPO, 'manual pause');
+  await supervisor.tick();
+  assert.equal(recovered, 0, 'paused repositories do not recover orphaned claims');
+  assert.equal(runCards.length, 0, 'paused repositories do not dispatch, even fix cards');
+  assert.deepEqual(pausedWorkers, [{ repo: REPO, reason: 'manual pause' }]);
+
+  supervisor.resume(REPO);
+  await supervisor.tick();
+  assert.deepEqual(runCards, [{ id: 'c1', claimed: true, resumed: true }]);
+  assert.equal(recovered, 0, 'claimed cards from pause are not treated as orphans');
+});

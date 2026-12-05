@@ -1364,7 +1364,7 @@ test('worker claim/guard/release events use worker:<role> while the owner stays 
   }
 });
 
-test('pausing a repository aborts in-flight workers and leaves the card pending', async () => {
+test('pausing a repository aborts in-flight workers but keeps the claim', async () => {
   const { commands, calls } = makeCommands();
   const anomalies = [];
   const { ctx } = makeCtx({
@@ -1383,11 +1383,22 @@ test('pausing a repository aborts in-flight workers and leaves the card pending'
   assert.ok(active !== null);
   assert.deepEqual(runner.pauseWorkers(REPO, 'manual pause'), { aborted: ['c1'] });
   const result = await running;
-  assert.equal(result.state, 'pending');
-  const fail = calls.find(([name]) => name === 'fail');
-  assert.equal(fail[2].agent, 'supervisor');
-  const reopen = calls.find(([name]) => name === 'reopen');
-  assert.equal(reopen[2].agent, 'supervisor');
+  assert.equal(result.state, 'claimed');
+  assert.equal(calls.filter(([name]) => name === 'claim').length, 1, 'pause does not re-claim');
+  assert.equal(calls.some(([name]) => name === 'fail'), false, 'pause does not fail the card');
+  assert.equal(calls.some(([name]) => name === 'reopen'), false, 'pause does not reopen the card');
   assert.ok(anomalies.some((event) => event.kind === 'worker-aborted'));
   assert.equal(runner.activeRuns(REPO).length, 0);
+});
+
+test('a resumed claimed card runs without claiming again and gets the continue prompt', async () => {
+  const shown = { ...card('c1'), state: 'claimed', owner: 'dsh', scope: [], claimedAt: new Date(Date.now() - 1_000).toISOString() };
+  const { commands, calls } = makeCommands({ shown });
+  const { ctx, starts } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+  const result = await runner.runCard({ repo: REPO, card: shown, claimed: true, resumed: true, parent: { id: 'parent-1' } });
+  assert.equal(result.state, 'done');
+  assert.equal(calls.filter(([name]) => name === 'claim').length, 0, 'resume reuses the claim');
+  assert.match(starts[0].prompt[0].text, /Resumed after a supervisor pause/);
+  assert.match(starts[0].prompt[0].text, /continue from the point where it stopped/);
 });

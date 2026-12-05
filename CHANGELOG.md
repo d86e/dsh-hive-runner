@@ -7,6 +7,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.24] - 2026-12-06
+
+### Fixed
+
+- Pause keeps the claim: aborting a worker interrupts the Session but leaves the
+  card claimed and its announcements in place. Resume re-launches claimed cards
+  with `claimed:true`/`resumed:true` (no re-claim) and a 'continue from the
+  interruption point' prompt. Orphan recovery is frozen while paused.
+- Every tick reconciles live workers against the board: a worker whose card was
+  deleted or superseded is aborted immediately with a `worker-aborted` event
+  (reason task missing/superseded). `hive_intervene remove`/`supersede` and
+  `hive_tasks rm`/`supersede` abort and wait for a live worker first.
+- `/queen off` host capability: `clearQueenSession(repo, sessionId)`/`queenOff(repo)`
+  idempotently unregisters the queen, marks the repository unmanaged and stops
+  delivering checkpoints/anomalies to that Session; re-registration works. Exposed
+  as HTTP `op=queen-off` and `hive_supervisor_control action=queen-off`.
+
+### Tests
+
+- pause keeps claimed / no orphan recovery / resume continues without re-claim,
+  worker reconciliation for deleted and superseded cards, queen-off/status/re-register
+  HTTP, and existing suite; 304 tests pass.
+
 ## [1.0.23] - 2026-12-06
 
 ### Fixed

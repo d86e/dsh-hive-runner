@@ -345,6 +345,9 @@ export function apply(ctx, config = {}) {
     crossRepoBlocked: () => crossRepoBlocked,
     archReview: (repo, review) => recordArchReviewHost(repo, review),
     pauseWorkers: (repo, reason) => runner.pauseWorkers(repo, reason),
+    abortWorker: (repo, cardId, reason) => runner.abortCard(repo, cardId, reason),
+    claimAgent: resolved.agent,
+    listClaimed: (repo, options) => commands.list(repo, { state: 'claimed' }, options),
     readMode: (repo) => commands.mode(repo),
     onAnomaly: (event) => recordAnomaly(event),
     onGateChange: (event) => {
@@ -711,6 +714,9 @@ export function apply(ctx, config = {}) {
         if (typeof args.reason !== 'string' || args.reason.trim() === '') {
           throw new Error('hive_tasks supersede needs a reason (the CLI requires it)');
         }
+        if (runner.activeRuns(repo).some((run) => run.cardId === args.id)) {
+          await runner.abortCardAndWait(repo, args.id, 'task superseded by queen');
+        }
         return jsonText({
           ok: true,
           card: await commands.supersede(repo, args.id, { reason: args.reason, replacedBy: args.replacedBy }, options),
@@ -726,6 +732,9 @@ export function apply(ctx, config = {}) {
       }
       if (action === 'rm') {
         if (typeof args.id !== 'string') throw new Error('hive_tasks rm needs an id');
+        if (runner.activeRuns(repo).some((run) => run.cardId === args.id)) {
+          await runner.abortCardAndWait(repo, args.id, 'task removed by queen');
+        }
         return jsonText({ ok: true, deleted: args.id, output: await commands.remove(repo, args.id, options) });
       }
       throw new Error('hive_tasks action must be one of list, show, add, edit, split, supersede, reopen, retry, rm');
@@ -1008,12 +1017,13 @@ export function apply(ctx, config = {}) {
   registerTextTool({
     name: 'hive_supervisor_control',
     description:
-      'Control the resident Hive supervisor in one repository: action=status|pause|resume|limits. '
+      'Control the resident Hive supervisor in one repository: action=status|pause|resume|queen-off|limits. '
+      + 'queen-off idempotently clears the registered queen Session; the repository becomes unmanaged and stops delivering checkpoints/anomalies until it is registered again. '
       + 'pause/resume throttle dispatch for that repository; limits sets persisted per-role worker caps '
       + '({ role: n }, 0 pauses the role) in <repo>/.hive/limits.json. The queen uses these instead of editing the board.',
     parameters: {
       repo: repoParameter,
-      action: { type: 'string', enum: ['status', 'pause', 'resume', 'limits'], description: 'status | pause | resume | limits.' },
+      action: { type: 'string', enum: ['status', 'pause', 'resume', 'queen-off', 'limits'], description: 'status | pause | resume | queen-off | limits.' },
       reason: { type: 'string', description: 'pause: why dispatch is throttled.' },
       roleLimits: {
         type: 'object',
@@ -1031,6 +1041,7 @@ export function apply(ctx, config = {}) {
       if (!supervisor.hasRepo(key)) throw new Error('unknown repository ' + JSON.stringify(key));
       if (action === 'pause') return jsonText({ ok: true, repo: supervisor.pause(key, args.reason ?? 'paused by the queen') });
       if (action === 'resume') return jsonText({ ok: true, repo: supervisor.resume(key) });
+      if (action === 'queen-off') return jsonText({ ok: true, ...supervisor.queenOff(key) });
       if (action === 'limits') {
         const roleLimits = args.roleLimits;
         if (roleLimits === null || typeof roleLimits !== 'object' || Array.isArray(roleLimits)) {
@@ -1038,7 +1049,7 @@ export function apply(ctx, config = {}) {
         }
         return jsonText({ ok: true, repo: supervisor.setRoleLimits(key, roleLimits) });
       }
-      throw new Error('hive_supervisor_control action must be status, pause, resume or limits');
+      throw new Error('hive_supervisor_control action must be status, pause, resume, queen-off or limits');
     },
   });
 
@@ -1134,6 +1145,11 @@ export function apply(ctx, config = {}) {
         }
       } else if (action === 'remove') {
         removed = { title: card.title, state: card.state, scope: card.scope };
+        // A claimed/live card must be aborted (and its worker gone) before the
+        // delete, so no ownerless worker survives the removal.
+        if (runner.activeRuns(repo).some((run) => run.cardId === cardId)) {
+          await runner.abortCardAndWait(repo, cardId, args.reason ?? 'task removed by queen');
+        }
         await commands.remove(repo, cardId, options);
       } else if (action === 'pause') {
         const key = normalizeRepoKey(repo);
@@ -1145,6 +1161,9 @@ export function apply(ctx, config = {}) {
           throw new Error('no live worker for card ' + cardId + ' (it may already have finished; use reopen/supersede)');
         }
       } else if (action === 'supersede') {
+        if (runner.activeRuns(repo).some((run) => run.cardId === cardId)) {
+          await runner.abortCardAndWait(repo, cardId, 'task superseded by queen');
+        }
         await commands.supersede(repo, cardId, { reason: args.reason }, options);
       } else if (action === 'fail') {
         if (card.state !== 'failed') {
