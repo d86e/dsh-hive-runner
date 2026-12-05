@@ -28,6 +28,10 @@ iterations of the plugin before this repository was published.
 - `patrolMs` is still accepted as a legacy alias for `patrolIntervalMs`; both keys are
   reported on the resolved config.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.14` on 2026-12-05.
+
 ## [1.0.13] - 2026-12-05
 
 ### Added
