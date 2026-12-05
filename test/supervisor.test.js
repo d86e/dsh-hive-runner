@@ -746,3 +746,54 @@ test('a repo added at runtime dispatches only after the queen session is registe
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+test('the first tick recovers orphaned claims and immediately dispatches the reopened card', async () => {
+  const ready = { [REPO]: [] };
+  const recoverCalls = [];
+  const h = harness({
+    ready,
+    recoverOrphans: async (repo, options) => {
+      recoverCalls.push({ repo, options });
+      ready[REPO] = [card('c1')];
+      return { orphans: ['c1'], recovered: ['c1'], failed: [] };
+    },
+  });
+
+  await h.supervisor.tick();
+
+  assert.equal(recoverCalls.length, 1, 'recovery runs exactly once at startup');
+  assert.equal(recoverCalls[0].repo, REPO);
+  assert.ok(recoverCalls[0].options.activeCardIds instanceof Set);
+  assert.deepEqual(h.runCards.map((task) => task.id), ['c1'], 'the reopened card is dispatched in the same tick');
+  assert.equal(h.status().claimedButOrphaned, 1);
+  assert.equal(h.status().orphanRecovered, 1);
+  assert.notEqual(h.status().orphanRecoveryAt, null);
+  assert.equal(h.supervisor.status().claimedButOrphaned, 1);
+
+  await h.supervisor.tick();
+  assert.equal(recoverCalls.length, 1, 'later ticks do not re-run recovery');
+});
+
+test('orphan recovery receives the currently live worker card ids', async () => {
+  let received = null;
+  const h = harness({
+    activeRuns: () => [{ cardId: 'c-live' }],
+    recoverOrphans: async (_repo, options) => {
+      received = options.activeCardIds;
+      return { orphans: [], recovered: [], failed: [] };
+    },
+  });
+  await h.supervisor.tick();
+  assert.deepEqual([...received], ['c-live']);
+});
+
+test('a recoverOrphans failure backs off without dispatching or consuming failures', async () => {
+  const h = harness({
+    ready: { [REPO]: [card('c1')] },
+    recoverOrphans: async () => { throw new Error('board unreadable'); },
+  });
+  await h.supervisor.tick();
+  assert.equal(h.status().state, 'backoff');
+  assert.match(h.status().lastError, /orphan claim recovery failed/);
+  assert.deepEqual(h.runCards, []);
+  assert.equal(h.status().consecutiveFailures, 0);
+});

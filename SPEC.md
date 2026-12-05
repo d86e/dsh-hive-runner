@@ -62,6 +62,7 @@ wrong method -> `405` (`hive/method-not-allowed`).
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
   "repoCount": 1,
+  "claimedButOrphaned": 0,
   "repos": [
     {
       "repo": "/abs/repo",
@@ -78,6 +79,9 @@ wrong method -> `405` (`hive/method-not-allowed`).
       "lastCards": 0,
       "lastResults": 0,
       "waiting": null,
+      "claimedButOrphaned": 0,
+      "orphanRecovered": 0,
+      "orphanRecoveryAt": null,
       "backlog": { "queued": 3, "inFlight": 5, "completed": 12 },
       "roles": {
         "coder": { "limit": 5, "live": 5, "queued": 3 },
@@ -123,6 +127,11 @@ wrong method -> `405` (`hive/method-not-allowed`).
   `"no-queen-session"` until that registration happens.
 - `waiting` — per repository (and top level) `"no-queen-session"` before the queen
   Session is registered; then `null`. It is a startup-order hint, never an error.
+- `claimedButOrphaned` / `orphanRecovered` / `orphanRecoveryAt` — after a supervisor
+  restart, the first tick releases announcements for claims owned by this runner
+  identity (not by another agent) and not backed by a live worker, then reopens them
+  with reason `orphaned by supervisor restart`; the values are the detected and
+  reopened counts and the recovery time. The top-level status aggregates the counts.
 - `workers` — the agents currently running in this repository, each with
   `cardId`, `role`, `agent`, `sessionId`, `agentName`, `parentSource` (`queen`),
   `startedAt`, `lastOutputAt`,
@@ -246,6 +255,15 @@ does not dispatch: the round is skipped and status reports
 registered Session is live, every activation uses exactly its Agent. There is no
 fallback to another Session or to the first live Agent; once registered, dispatch
 does not depend on any other user session being live.
+
+On the first tick for each registered repository the supervisor also recovers this
+runner's own orphaned claims: claimed tasks whose owner is `config.agent` and whose
+id is not in the current live workers are treated as left by the previous process.
+Their scope announcements are released, the tasks are reopened with reason
+`orphaned by supervisor restart` (attempt+1), and the same tick continues to normal
+dispatch. Claims owned by other agents are never touched. Status exposes
+`claimedButOrphaned` / `orphanRecovered` / `orphanRecoveryAt` per repository (and the
+aggregate count).
 
 Before every drain the supervisor requires a Hive-initialised repository whose
 `<repo>/.git/hooks/pre-commit` runs merge-on-commit (it mentions merge-on-commit or moc).

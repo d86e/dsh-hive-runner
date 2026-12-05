@@ -1155,3 +1155,35 @@ test('a failing anomaly sink never fails the card', async () => {
   }
 });
 
+test('recoverOrphans releases/reopens only this runner identity and skips active workers', async () => {
+  const { commands, calls } = makeCommands();
+  const claimed = [
+    { id: 'c1', state: 'claimed', owner: 'dsh', scope: ['src/a.ts'] },
+    { id: 'c2', state: 'claimed', owner: 'other', scope: ['src/b.ts'] },
+    { id: 'c3', state: 'claimed', owner: 'dsh', scope: [] },
+    { id: 'c4', state: 'claimed', owner: 'dsh', scope: ['src/d.ts'] },
+  ];
+  commands.list = async (repo, options) => {
+    calls.push(['list', repo, options]);
+    return claimed;
+  };
+  commands.reopen = async (repo, id, options) => {
+    calls.push(['reopen', id, options]);
+    return { id };
+  };
+  const { ctx } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+
+  const result = await runner.recoverOrphans(REPO, { activeCardIds: new Set(['c4']) });
+
+  assert.deepEqual(result.orphans, ['c1', 'c3']);
+  assert.deepEqual(result.recovered, ['c1', 'c3']);
+  assert.deepEqual(result.failed, []);
+  const released = calls.filter(([name]) => name === 'release').map(([, paths]) => paths);
+  assert.deepEqual(released, [['src/a.ts']], 'only the orphan with a scope releases announcements');
+  const reopened = calls.filter(([name]) => name === 'reopen').map(([, id, options]) => [id, options.reason]);
+  assert.deepEqual(reopened, [['c1', 'orphaned by supervisor restart'], ['c3', 'orphaned by supervisor restart']]);
+  assert.equal(calls.some(([name, id]) => name === 'reopen' && (id === 'c2' || id === 'c4')), false);
+  assert.equal(calls.some(([name]) => name === 'release'), true);
+  assert.deepEqual(calls.find(([name]) => name === 'list')[2].state, 'claimed');
+});

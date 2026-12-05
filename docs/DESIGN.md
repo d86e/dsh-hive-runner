@@ -51,6 +51,7 @@ Response:
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
   "repoCount": 1,
+  "claimedButOrphaned": 0,
   "repos": [
     {
       "repo": "/abs/repo",
@@ -67,6 +68,9 @@ Response:
       "lastCards": 0,
       "lastResults": 0,
       "waiting": null,
+      "claimedButOrphaned": 0,
+      "orphanRecovered": 0,
+      "orphanRecoveryAt": null,
       "backlog": { "queued": 3, "inFlight": 5, "completed": 12 },
       "roles": {
         "coder": { "limit": 5, "live": 5, "queued": 3 },
@@ -117,6 +121,12 @@ Response:
 - `queenBoundaryViolations` — how many direct `subagent`/`subagent_fork`/
   `subagent_claude_code` calls from the queen Session the tool guard has vetoed;
   `lastQueenBoundaryViolation` is `{ tool, sessionId, at, repo }` for the most recent.
+- `claimedButOrphaned` / `orphanRecovered` / `orphanRecoveryAt` — claims left by
+  this runner identity when the process restarted. The first tick releases their
+  announcements and reopens the cards (attempt+1, reason
+  `orphaned by supervisor restart`) before normal dispatch; `claimedButOrphaned`
+  is the count found, `orphanRecovered` the count reopened. Claims owned by other
+  agents are not touched. Top-level status aggregates the per-repo counts.
 - `workers` — live agents in this repository: `cardId`, `role`, `agent`,
   `sessionId`, `agentName`, `startedAt`, `lastOutputAt`, `heartbeat`
   (`ok`/`warn`), `claimDeadline`, `timeoutAt`. The Session id is written into the
@@ -217,6 +227,21 @@ are recorded in Hive as `fail` and do not count as round exceptions.
 Environmental errors (no live parent Agent, no subagent provider) are
 deferrable: they set `lastError` and back off for `idleBackoffMs` without
 consuming the failure budget.
+
+### Restart claim recovery
+
+On the first tick for each registered repository, the supervisor calls
+`runner.recoverOrphans`. It lists claimed cards and handles only claims whose
+`owner` equals `config.agent` and whose id is not in the current `activeRuns` (a
+worker from this process). For each such orphan it best-effort releases the card
+scope announcements (`hive release <scope>`), then reopens the card with
+`reason = "orphaned by supervisor restart"` (the Hive CLI increments `attempt`).
+The same tick continues with the normal ready-card fetch, so reopened cards are
+dispatched immediately instead of waiting for the 20-minute claim TTL. Claims owned
+by other agents are never read past the filter: no release, no reopen. A failed
+scan/reopen backs off and retries on the next tick without consuming the
+auto-pause failure budget; status exposes `claimedButOrphaned`,
+`orphanRecovered` and `orphanRecoveryAt` per repository (and an aggregate count).
 
 ## 6. Module layout
 

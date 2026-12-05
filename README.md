@@ -521,9 +521,11 @@ repository; treat the repository as trusted input. A read-only deployment cannot
 write tasks.
 
 **What survives a DSH restart?** Per-role limits (in `.hive/limits.json`) and the Hive
-state (in git refs) survive. In-memory queues and the queen registration do not: claimed
-tasks return to the board after their claim TTL, and the panel re-registers the queen
-Session on its next access.
+state (in git refs) survive. In-memory queues and the queen registration do not, and
+the panel re-registers the queen Session on its next access. Claims left by the previous
+supervisor process itself are recovered on the first tick: their announcements are
+released and the tasks are reopened (`orphaned by supervisor restart`), so they do not
+look in-progress for the whole claim TTL. Claims owned by other agents are left alone.
 
 **Do I need the Hive panel?** Yes. The supervisor itself starts from `cordis.patch.yml`
 alone, but nothing is dispatched until a live Session registers as the queen; the panel

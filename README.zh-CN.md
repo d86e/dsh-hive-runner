@@ -368,7 +368,7 @@ DSH 宿主进程（应用开着就一直在）
 
 **它会不问就写吗？** 它通过仓库正常的 Hive 和 git 流程认领任务、提交。验收命令来自任务，也就是来自仓库——把仓库当作可信输入。只读部署无法 claim/写任务。
 
-**DSH 重启后什么还在？** 每角色上限（`.hive/limits.json`）和 Hive 状态（git refs）都在；内存队列和女王登记不在，已 claim 的任务会在 claim TTL 后回到看板，面板下次访问会重新登记女王会话。
+**DSH 重启后什么还在？** 每角色上限（`.hive/limits.json`）和 Hive 状态（git refs）都在；内存队列和女王登记不在，面板下次访问会重新登记女王会话。上一个 supervisor 进程自己留下的 claim 会在重启后的第一个 tick 被回收：释放路径公告并把任务 reopen（`orphaned by supervisor restart`），不会让面板白等整个 claim TTL；其他 agent 的 claim 不会被碰。
 
 **必须要装 Hive 面板吗？** 必须。supervisor 本身只靠 `cordis.patch.yml` 就能启动，但在有在线 Session 登记为女王之前什么都不会派发；登记由面板完成（初始化/女王模式），上限和恢复控件也在面板里。
 

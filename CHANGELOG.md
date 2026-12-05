@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.10] - 2026-12-05
+
+### Fixed
+
+- On the first tick after a (re)start, the supervisor recovers claims left by the
+  previous process: for each registered repository it lists claimed tasks, handles
+  only those whose owner is `config.agent` and whose id is not in the current live
+  workers, releases their scope announcements and reopens them with reason
+  `orphaned by supervisor restart` (attempt+1), then continues normal dispatch in the
+  same tick. Claims owned by other agents are never touched, and a recovery failure
+  backs off without consuming the auto-pause failure budget.
+
+### Added
+
+- Status exposes `claimedButOrphaned` / `orphanRecovered` / `orphanRecoveryAt` per
+  repository (plus an aggregate `claimedButOrphaned` at the top level), so a panel
+  can distinguish recovered stale claims from real in-flight work.
+
 ## [1.0.9] - 2026-12-05
 
 ### Removed
