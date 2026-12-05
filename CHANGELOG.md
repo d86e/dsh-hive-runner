@@ -25,6 +25,10 @@ iterations of the plugin before this repository was published.
 - event append cursor/no-reparse/prune reset/limit continuation, ready page limit,
   stable pagination under insert/delete; 342 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.34` on 2026-12-06.
+
 ## [1.0.33] - 2026-12-06
 
 ### Fixed
