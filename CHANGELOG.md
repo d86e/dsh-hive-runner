@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.9] - 2026-12-05
+
+### Removed
+
+- Removed the temporary mount diagnostics from `apply()`: the plugin no longer
+  writes `/tmp/dsh-hive-runner-probe.json` or `/tmp/dsh-hive-runner-error.txt`.
+  `apply()` is a single function again; policy/config failures still propagate (the
+  temporary diagnostic wrapper never swallowed them) and real runtime errors keep
+  being logged through `console` / the plugin logger.
+
 ## [1.0.8] - 2026-12-05
 
 ### Added

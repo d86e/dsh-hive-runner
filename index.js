@@ -20,7 +20,6 @@
  * cancellation. Card workers are DSH subagents (`ctx.subagents`), not processes.
  */
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { writeFileSync } from 'node:fs';
 
 import { createCommands } from './lib/commands.js';
 import { normalizeRepoKey, resolveConfig } from './lib/config.js';
@@ -89,22 +88,6 @@ function jsonText(value) {
  * @param {Record<string, unknown>} [config]
  */
 export function apply(ctx, config = {}) {
-  try {
-    return applyInner(ctx, config);
-  } catch (error) {
-    try {
-      writeFileSync('/tmp/dsh-hive-runner-error.txt', String((error && error.stack) || error) + '\n');
-    } catch {}
-    throw error;
-  }
-}
-
-function applyInner(ctx, config = {}) {
-  // Load probe: proves the host actually mounted this plugin. Removed once the
-  // desktop profile load path is confirmed.
-  try {
-    writeFileSync('/tmp/dsh-hive-runner-probe.json', JSON.stringify({ at: new Date().toISOString() }) + '\n');
-  } catch {}
   const resolved = resolveConfig(config);
   const commands = createCommands({ ctx, config: resolved });
   const limits = new RepoLimits({
