@@ -888,7 +888,12 @@ export function apply(ctx, config = {}) {
           result = supervisor.resume(repo);
         } else if (plan.action === 'limits') {
           if (data.roleLimits !== null && typeof data.roleLimits === 'object') {
-            result = supervisor.setRoleLimits(repo, data.roleLimits);
+            result = supervisor.setRoleLimits(repo, data.roleLimits, {
+              actor,
+              caller: 'hive_ops',
+              source: 'tool',
+              args: { action: 'limits', roleLimits: data.roleLimits },
+            });
           } else {
             result = supervisor.roleLimits(repo);
           }
@@ -1028,7 +1033,7 @@ export function apply(ctx, config = {}) {
       'Control the resident Hive supervisor in one repository: action=status|pause|resume|queen-off|limits. '
       + 'queen-off idempotently clears the registered queen Session; the repository becomes unmanaged and stops delivering checkpoints/anomalies until it is registered again. '
       + 'pause/resume throttle dispatch for that repository; limits sets persisted per-role worker caps '
-      + '({ role: n }, 0 pauses the role) in <repo>/.hive/limits.json. The queen uses these instead of editing the board.',
+      + '({ role: n }, 0 pauses the role) in <repo>/.hive/limits.json. Only explicitly passed roles are written; omitted roles keep their persisted values and defaults are never filled in. Every write appends limits_changed { actor, caller, before, after, requested }. The queen uses these instead of editing the board.',
     parameters: {
       repo: repoParameter,
       action: { type: 'string', enum: ['status', 'pause', 'resume', 'queen-off', 'limits'], description: 'status | pause | resume | queen-off | limits.' },
@@ -1055,7 +1060,12 @@ export function apply(ctx, config = {}) {
         if (roleLimits === null || typeof roleLimits !== 'object' || Array.isArray(roleLimits)) {
           throw new Error('hive_supervisor_control limits needs roleLimits { role: n }');
         }
-        return jsonText({ ok: true, repo: supervisor.setRoleLimits(key, roleLimits) });
+        return jsonText({ ok: true, repo: supervisor.setRoleLimits(key, roleLimits, {
+          actor: 'queen',
+          caller: 'hive_supervisor_control',
+          source: 'tool',
+          args: { roleLimits },
+        }) });
       }
       throw new Error('hive_supervisor_control action must be status, pause, resume, queen-off or limits');
     },

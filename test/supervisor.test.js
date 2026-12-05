@@ -985,3 +985,50 @@ test('pause freezes recovery and resume relaunches claimed cards without re-clai
   assert.deepEqual(runCards, [{ id: 'c1', claimed: true, resumed: true }]);
   assert.equal(recovered, 0, 'claimed cards from pause are not treated as orphans');
 });
+test('limits_changed records the caller, actor and explicit args; partial roles keep prior values', () => {
+  const repo = tempRepo();
+  try {
+    const supervisor = makePersistentSupervisor(repo);
+    supervisor.setRoleLimits(repo, { coder: 20, worker: 20 }, {
+      actor: 'panel', caller: 'http:op=limits', source: 'panel', args: { roleLimits: { coder: 20, worker: 20 } },
+    });
+    supervisor.setRoleLimits(repo, { queen: 1 }, {
+      actor: 'queen', caller: 'hive_ops', source: 'tool', args: { action: 'limits', roleLimits: { queen: 1 } },
+    });
+    const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    const second = events.at(-1);
+    assert.equal(second.kind, 'limits_changed');
+    assert.equal(second.actor, 'queen');
+    assert.equal(second.caller, 'hive_ops');
+    assert.equal(second.source, 'tool');
+    assert.deepEqual(second.args, { action: 'limits', roleLimits: { queen: 1 } });
+    assert.deepEqual(second.before, { coder: 20, worker: 20 });
+    assert.deepEqual(second.after, { coder: 20, worker: 20, queen: 1 });
+    assert.deepEqual(second.requested, { queen: 1 }, 'only explicitly passed roles are recorded');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, '.hive', 'limits.json'), 'utf8')), {
+      coder: 20,
+      worker: 20,
+      queen: 1,
+    });
+    const status = supervisor.status().repos.find((entry) => entry.repo === repo);
+    assert.equal(status.lastLimitsChange.actor, 'queen');
+    assert.equal(status.lastLimitsChange.caller, 'hive_ops');
+    assert.equal(status.lastLimitsChange.source, 'tool');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('setRoleLimits rejects an empty role map instead of filling defaults', () => {
+  const repo = tempRepo();
+  try {
+    const supervisor = makePersistentSupervisor(repo);
+    assert.throws(() => supervisor.setRoleLimits(repo, {}), /at least one role explicitly/);
+    assert.equal(fs.existsSync(path.join(repo, '.hive', 'limits.json')), false, 'no file is written for an empty update');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

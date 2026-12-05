@@ -7,6 +7,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.27] - 2026-12-06
+
+### Fixed
+
+- Every limits write appends a `limits_changed` event with `actor`, `caller`,
+  `source`, `before`, `after`, `requested` and caller args. HTTP marks the panel
+  caller; `hive_ops`/`hive_supervisor_control` mark the queen/tool caller.
+- `setRoleLimits` accepts only explicitly named roles: empty maps are rejected
+  instead of filling defaults, partial updates merge and untouched roles keep
+  their persisted values. Status exposes `lastLimitsChange` (actor/caller/source).
+
+### Tests
+
+- limits_changed attribution/args, requested-only roles, status last writer, empty
+  map rejection, partial merge and atomic write; 316 tests pass.
+
 ### Published
 
 - npm: `dsh-hive-runner@1.0.26` on 2026-12-06.

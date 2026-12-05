@@ -396,6 +396,13 @@ test('op=limits merges partial role updates and keeps previous roles', async () 
     assert.equal(body.repo.roles.queen.limit, 1);
     const persisted = JSON.parse(fs.readFileSync(path.join(repo, LIMITS_FILE), 'utf8'));
     assert.deepEqual(persisted, { coder: 20, worker: 20, queen: 1 });
+    const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    const audit = events.at(-1);
+    assert.equal(audit.kind, 'limits_changed');
+    assert.equal(audit.actor, 'panel');
+    assert.equal(audit.caller, 'http:op=limits');
+    assert.equal(audit.source, 'panel');
+    assert.deepEqual(audit.requested, { queen: 1 });
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
