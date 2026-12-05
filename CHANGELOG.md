@@ -22,6 +22,10 @@ iterations of the plugin before this repository was published.
   checkpoints pending (`status.pendingCheckpoints`) until the next patrol/registration.
 - New config keys `checkpointDrainMs` / `checkpointIdleMs` (defaults 600000).
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.13` on 2026-12-05.
+
 ## [1.0.12] - 2026-12-05
 
 ### Fixed
