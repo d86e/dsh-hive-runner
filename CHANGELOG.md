@@ -19,6 +19,10 @@ iterations of the plugin before this repository was published.
   `queen-boundary-violation` anomaly digest, and counted in status
   (`queenBoundaryViolations` / `lastQueenBoundaryViolation`). Workers keep their
   subagent tools.
+### Published
+
+- npm: `dsh-hive-runner@1.0.1` on 2026-12-05.
+
 ## [1.0.0] - 2026-12-04
 
 ### Stable
