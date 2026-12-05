@@ -34,7 +34,7 @@ test('the guard vetoes every direct subagent tool call from the queen Session', 
   for (const tool of QUEEN_FORBIDDEN_TOOLS) {
     const denial = guard(execution(tool));
     assert.ok(denial !== undefined, tool + ' must be denied');
-    assert.match(denial.reason, /女王不改代码，请用 hive_tasks 建任务/);
+    assert.match(denial.reason, /女王可以用 hive_\* 与只读工具，实现请交给 worker/);
     assert.match(denial.reason, new RegExp(tool));
     assert.deepEqual(denial.info, QUEEN_BOUNDARY_ERROR);
   }
@@ -123,7 +123,7 @@ test('recording a veto updates the counter, the event log and the anomaly digest
     assert.equal(readEvents(repo, { kind: QUEEN_BOUNDARY_KIND }).length, 1);
     assert.equal(anomalies.length, 1);
     assert.equal(anomalies[0].kind, 'queen-boundary-violation');
-    assert.match(anomalies[0].summary, /女王不改代码，请用 hive_tasks 建任务/);
+    assert.match(anomalies[0].summary, /女王可以用 hive_\* 与只读工具，实现请交给 worker/);
     assert.equal(anomalies[0].repo, repo);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
@@ -171,7 +171,7 @@ test('an unregistered Session in an initialized repo is vetoed and auto-register
 
     const denial = guard(sessionExecution('subagent', { sessionId: 'chat-session', cwd: repo }));
     assert.ok(denial !== undefined, 'unregistered initialized-repo Session is vetoed');
-    assert.match(denial.reason, /女王不改代码，请用 hive_tasks 建任务/);
+    assert.match(denial.reason, /女王可以用 hive_\* 与只读工具，实现请交给 worker/);
     assert.deepEqual(detected, [{ sessionId: 'chat-session', cwd: repo }]);
     assert.equal(violations.length, 1);
     assert.equal(violations[0].detectedBy, 'cwd-role');
@@ -280,17 +280,18 @@ test('the guard vetoes queen mutation tools but keeps read-only tools', () => {
   try {
     const guard = createQueenBoundaryGuard({ queenSession: { sessionId: 'queen-session' } });
     const session = (name) => sessionExecution(name, { sessionId: 'queen-session', cwd: repo });
-    for (const tool of ['write', 'edit', 'bash', 'apply_patch', 'notebook_edit', 'run_code', 'office_render']) {
+    for (const tool of ['write', 'edit', 'bash', 'apply_patch', 'notebook_edit', 'office_render']) {
       const denial = guard(session(tool));
       assert.ok(denial !== undefined, tool + ' must be denied for the queen');
-      assert.match(denial.reason, /女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor/);
+      assert.match(denial.reason, /女王可以用 hive_\* 与只读工具，实现请交给 worker/);
       assert.match(denial.reason, new RegExp(tool));
     }
-    for (const tool of ['read', 'grep', 'glob', 'web_search', 'hive_tasks', 'hive_board', 'list_agents']) {
+    for (const tool of ['read', 'grep', 'glob', 'web_search', 'hive_tasks', 'hive_board', 'list_agents', 'run_code']) {
       assert.equal(guard(session(tool)), undefined, tool + ' must stay allowed for the queen');
     }
     assert.ok(QUEEN_MUTATING_TOOLS.includes('write'));
     assert.ok(QUEEN_MUTATING_TOOLS.includes('bash'));
+    assert.equal(QUEEN_MUTATING_TOOLS.includes('run_code'), false, 'run_code is the PTC transport, not a mutation');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -360,6 +361,25 @@ test('a worker Session survives a restart via origin/parentSession heuristics', 
         guard(sessionExecution(tool, { sessionId: 'ordinary-chat', cwd: repo })) !== undefined,
         'an ordinary Session is still the queen',
       );
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+test('run_code is allowed for the queen but its nested write/bash dispatches are still vetoed', () => {
+  const repo = queenRepo();
+  try {
+    const guard = createQueenBoundaryGuard({ queenSession: { sessionId: 'queen-session' } });
+    const session = (name) => sessionExecution(name, { sessionId: 'queen-session', cwd: repo });
+    // The PTC transport itself is allowed, otherwise the queen has no tools.
+    assert.equal(guard(session('run_code')), undefined, 'queen may call run_code');
+    // A nested tools.write/tools.bash dispatch is a normal ToolExecution with the
+    // same agent (ptc.ts passes exec.agent and calls the shared executor.prepare),
+    // so the guard sees it and vetoes the body.
+    for (const tool of ['write', 'edit', 'bash']) {
+      const denial = guard(session(tool));
+      assert.ok(denial !== undefined, 'nested queen ' + tool + ' must be denied');
+      assert.match(denial.reason, /女王可以用 hive_\* 与只读工具，实现请交给 worker/);
     }
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });

@@ -122,7 +122,7 @@ test('the queen tool guard does not block supervisor dispatch or worker delegati
   // 1. The queen calling a subagent tool directly is vetoed.
   const denial = callTool('subagent', QUEEN);
   assert.ok(denial !== undefined);
-  assert.match(denial.reason, /女王不改代码，请用 hive_tasks 建任务/);
+  assert.match(denial.reason, /女王可以用 hive_\* 与只读工具，实现请交给 worker/);
   assert.equal(state.count, 1);
 
   await supervisor.tick();

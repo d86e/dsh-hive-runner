@@ -330,9 +330,15 @@ needed and is not implemented.
 - predicate: the tool is in one of two classes — delegation (`subagent`,
   `subagent_fork`, `subagent_claude_code`) or mutation (the explicit
   `QUEEN_MUTATING_TOOLS` list: `write`/`edit`/`apply_patch`/`str_replace_editor`,
-  `bash`/`pwsh`/`run_code`, notebook editors, `create_worktree`, `office_*`, `ralph*`,
+  `bash`/`pwsh`, notebook editors, `create_worktree`, `office_*`, `ralph*`,
   `terminal_*`, and common aliases). Read-only tools (`read`, `grep`, `glob`,
   `web_*`, `hive_*`, `list_agents`, ...) are not in the list and stay allowed.
+  `run_code` is **not** in the list: under the PTC preset it is the queen's only
+  transport. Its nested `tools.write`/`tools.edit`/`tools.bash` calls carry the same
+  Agent in `ToolExecutionInput` and go through `executor.prepare()` in the PTC
+  executor, which invokes the shared pipeline's `tools.checkGuards()` before the body
+  (ptc.ts nested dispatch + pipeline.ts guard check). The nested mutation is thus
+  still vetoed; only the outer `run_code` call is allowed.
   DSH does not expose a mutability bit on a tool execution, so the name list is
   explicit and must be extended when a new mutation tool is composed. The calling
   Session is a queen in one of two ways:
@@ -347,7 +353,7 @@ needed and is not implemented.
 - when path 2 recognizes a Session, the guard calls the supervisor's
   `setQueenSession()` (idempotent) so the panel can display it and future workers
   use it as parent;
-- denial: `女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor（检测到 <tool>
+- denial: `女王可以用 hive_* 与只读工具，实现请交给 worker（检测到 <tool>
   调用，已拦截）`, with `info.code = QUEEN_BOUNDARY_VIOLATION`;
 - the attempt is appended to `<repo>/.hive/events.jsonl` as
   `{ ts, actor: "hive-runner", kind: "queen_boundary_violation", tool, message,
@@ -365,7 +371,8 @@ needed and is not implemented.
   service call, not a tool execution, so it bypasses `tools.guard` as well.
 
 Tests: `test/queen-boundary.test.js` covers all three delegation tools and the
-mutation tools (write/edit/bash/notebook/run_code denied; read/grep/web/hive allowed),
+mutation tools (write/edit/bash/notebook denied; read/grep/web/hive/run_code allowed)
+and the nested write/bash veto via the shared PTC pipeline,
 the queen-only
 predicate, cwd-role detection and auto-registration, `/queen off` suppression,
 uninitialized repositories, worker/other Sessions, the durable event, the anomaly and

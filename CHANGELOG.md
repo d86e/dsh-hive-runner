@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.12] - 2026-12-05
+
+### Fixed
+
+- The queen can use `run_code` again: PTC mode exposes only `run_code` and the
+  mutation list wrongly vetoed it, leaving the queen with no callable tool. `run_code`
+  is removed from `QUEEN_MUTATING_TOOLS`; its nested `tools.write` / `tools.edit` /
+  `tools.bash` dispatches still pass the same Agent into the shared PTC pipeline, so
+  `ctx.tools.guard` vetoes the nested mutation before the body runs. Direct
+  write/edit/bash/apply_patch/notebook/office/terminal calls remain vetoed.
+- Boundary denial text now says `女王可以用 hive_* 与只读工具，实现请交给 worker`
+  instead of suggesting a workflow that leaves the PTC queen tool-less.
+
 ## [1.0.11] - 2026-12-05
 
 ### Fixed

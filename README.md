@@ -104,10 +104,12 @@ The tool surface keeps the boundary: none of the queen's tools claims or finishe
 commits code. The boundary is enforced, not just documented: the runner registers a
 DSH `ctx.tools.guard`, so a queen Session calling a delegation tool (`subagent`,
 `subagent_fork`, `subagent_claude_code`) or a mutation tool (`write`, `edit`, `bash`,
-`apply_patch`, notebook/office/terminal/run_code tools, ...) directly gets a failed
-tool result telling her `女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor`;
+`apply_patch`, notebook/office/terminal tools, ...) directly gets a failed
+tool result telling her `女王可以用 hive_* 与只读工具，实现请交给 worker`;
 read-only tools (`read`, `grep`, `glob`, `web_*`, `hive_*`, `list_agents`, ...) stay
-available. The attempt is recorded as a `queen_boundary_violation` event (with an
+available. `run_code` is allowed (it is the PTC transport), while a nested
+write/edit/bash dispatch inside the program still passes the same guard and is
+vetoed. The attempt is recorded as a `queen_boundary_violation` event (with an
 anomaly digest for self-correction). The
 guard recognizes the queen by registration or by an ordinary chat Session whose cwd
 is a Hive-initialized repository (`.hive/roles/queen.md`), so it works without the

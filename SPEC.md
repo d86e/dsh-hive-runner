@@ -381,9 +381,11 @@ whose cwd contains `.hive/roles/queen.md`; an explicit latest `/queen off` comma
 suppresses the veto for that Session (`/queen on` re-enables it). Two tool classes are
 vetoed: delegation (`subagent`, `subagent_fork`, `subagent_claude_code`) and mutation
 (an explicit `QUEEN_MUTATING_TOOLS` name list: write/edit/apply_patch/str_replace_editor,
-bash/pwsh/run_code, notebook/office/terminal/ralph/create_worktree and common aliases).
-Read-only tools (read/grep/glob/web_*/hive_*/list_agents/...) stay allowed. The call
-fails with `女王不改代码，请用 hive_tasks 建任务，执行交给 supervisor（检测到 <tool>
+bash/pwsh, notebook/office/terminal/ralph/create_worktree and common aliases).
+Read-only tools (read/grep/glob/web_*/hive_*/list_agents/...) stay allowed. `run_code`
+is allowed because PTC is the queen's transport; its nested write/edit/bash calls carry
+the same Agent and go through the shared pipeline's guard, so they are still vetoed.
+The call fails with `女王可以用 hive_* 与只读工具，实现请交给 worker（检测到 <tool>
 调用，已拦截）`; the body never runs. The attempt is appended to `<repo>/.hive/events.jsonl` with
 `kind: "queen_boundary_violation"` (`ts`, `actor`, `tool`, `message`, `sessionId`),
 pushed as a `queen-boundary-violation` anomaly so the digest reaches the queen, and
