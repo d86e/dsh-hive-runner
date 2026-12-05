@@ -25,6 +25,10 @@ iterations of the plugin before this repository was published.
   the same durable `arch_review` event through the shared host writer, so a caller can
   repair reviews when an agent tool is unavailable; `hive_events` verifies it.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.15` on 2026-12-05.
+
 ## [1.0.14] - 2026-12-05
 
 ### Fixed
