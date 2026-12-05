@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.7] - 2026-12-05
+
+### Diagnostics
+
+- `apply()` is wrapped in `try/catch`: a failure during mount now writes the stack to
+  `/tmp/dsh-hive-runner-error.txt` before re-throwing. Together with the
+  `/tmp/dsh-hive-runner-probe.json` marker from 1.0.6 this tells whether the desktop
+  profile mounts the plugin at all, and if the mount fails, where. No behavior, API or
+  config change outside the failure path.
+
 ## [1.0.6] - 2026-12-05
 
 ### Diagnostics
