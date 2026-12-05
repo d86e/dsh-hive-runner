@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.33] - 2026-12-06
+
+### Fixed
+
+- The complete "not dispatched" fix: a periodic tick while a drain is in flight now
+  top-ups free slots from the current ready list, capacity-rejected cards are retried
+  on the next tick instead of being dropped, and `status` exposes `readyCount` plus
+  the queued-items detail so a stalled dispatch is visible.
+- Model-facing copy says task instead of card, matching the task vocabulary.
+
+### Tests
+
+- 337 tests pass.
 ## [1.0.32] - 2026-12-06
 
 ### Fixed
