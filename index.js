@@ -567,6 +567,7 @@ export function apply(ctx, config = {}) {
       + 'supersede marks a task (including a claimed/running one) as superseded without changing its state and requires a reason; '
       + 'reopen resets any task to pending with an attempt+1 and an optional reason; retry moves a failed task back to pending; '
       + 'rm deletes a task (the CLI refuses a claimed task — reopen or wait for the claim to expire first). '
+      + 'TITLE RULE (enforced for add/edit/split cards): write only the result itself — no repo/stage prefix and no number prefix; the id carries the number. Use 『实现背景音乐生成』, never 『ai/A5：实现背景音乐生成』. '
       + 'The queen uses these for ordering, splitting, goal evolution and remediation; workers alone claim and finish tasks.',
     parameters: {
       repo: repoParameter,
@@ -578,7 +579,7 @@ export function apply(ctx, config = {}) {
       id: { type: 'string', description: 'Task id (show/edit/split/supersede/reopen/retry/rm).' },
       state: { type: 'string', enum: ['pending', 'claimed', 'done', 'failed'], description: 'list: state filter.' },
       role: { type: 'string', description: 'list/add/edit: role filter or new role for the task(s).' },
-      title: { type: 'string', description: 'add/edit: task title.' },
+      title: { type: 'string', description: 'add/edit: task title — only the result itself; never a repo/stage prefix or number prefix (the id carries it), e.g. 实现背景音乐生成 not ai/A5：实现背景音乐生成.' },
       goal: { type: 'string', description: 'add: goal of the task (hive-tasks 1.9 edit cannot change it).' },
       scope: { type: 'array', items: { type: 'string' }, description: 'add/edit: paths or resource keys (edit replaces the list; the runner translates it to scope add/remove).' },
       after: { type: 'array', items: { type: 'string' }, description: 'add/edit: task ids that must be done first (edit replaces the list).' },

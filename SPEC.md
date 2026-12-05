@@ -237,6 +237,10 @@ for `idleBackoffMs` without consuming the failure budget.
 All tools return a JSON string. `repo` defaults to `config.cwd` and must be a configured
 repository unless it is that default.
 
+Task titles contain only the result: `hive_tasks add/edit` and every `split` card reject
+repository/stage prefixes and `编号：` prefixes (the id carries the number), e.g.
+`实现背景音乐生成`, not `ai/A5：实现背景音乐生成`.
+
 | Tool | Parameters | Output |
 | --- | --- | --- |
 | `hive_run_round` | `repo`, `ttl`, `agent` | Per-task results, role state and remaining queue |

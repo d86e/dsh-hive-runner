@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.19] - 2026-12-05
+
+### Fixed
+
+- Task titles are mechanically validated before any card is created: `hive_tasks`
+  `add`/`edit`, every `split` replacement card (and `hive_intervene` cards through the
+  same command layer) reject titles starting with a repository/stage prefix plus id or
+  a bare numeric id plus colon, with the exact rule text `标题只写结果本身：不要仓库/阶段
+  前缀与编号（编号由 id 承载），例如用『实现背景音乐生成』而不是『ai/A5：实现背景音乐生成』`.
+- The `hive_tasks` tool description and `title` parameter now carry the rule so the
+  model rewrites the title immediately instead of retrying the same shape.
+
+### Tests
+
+- Prefix/id rejection, normal result-only titles, split child validation, and the tool
+  description rule; 277 tests pass.
+
 ## [1.0.18] - 2026-12-05
 
 ### Fixed
