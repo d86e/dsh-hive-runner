@@ -7,6 +7,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.4] - 2026-12-05
+
+### Fixed
+
+- **The plugin actually loads under a linked install.** The entry module imports
+  `@deepseek-ai/dsh-tools`; with a `link:` dependency Node resolves from the checkout,
+  could not find the host's copy, and the import failed, so DSH never mounted the plugin —
+  the supervisor, the Hive tools, the status API and the queen boundary guard were all
+  inactive. The checkout now installs the peer locally and commits the lockfile, and the
+  peer range is pinned to `^0.2.2-rc.5`, so the import resolves. Existing link installs:
+  run `npm install` in the plugin checkout, `pnpm install` in the DSH profile, restart DSH.
+- **Historical impact.** This bug affected every earlier release (0.6.0 through 1.0.3):
+  in a linked profile those features were never actually active. No API or config changes.
+- `@d86e/hive-panel` and `dsh-hive-panel` do not import `@deepseek-ai/dsh-tools` and
+  were not affected.
+
 ## [1.0.3] - 2026-12-05
 
 ### Fixed

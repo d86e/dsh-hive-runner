@@ -30,8 +30,10 @@ machine; `docs/DESIGN.md` is the maintainer document.
 
 ## Trying it inside DSH
 
-1. Link the checkout into a DSH profile, add repositories to the `hive-runner` config
-   entry and restart DSH (see [README.md](README.md#install)).
+1. Run `npm install` in the checkout (the committed `package-lock.json` pins the
+   host-provided `@deepseek-ai/dsh-tools` peer; without it the entry import fails and
+   DSH skips the plugin), then link the checkout into a DSH profile, add repositories to
+   the `hive-runner` config entry and restart DSH (see [README.md](README.md#install)).
 2. Add a ready task to a repository with `hive-tasks` and watch the Hive panel.
 3. Tests and checks must not start or restart DSH and must not touch `~/.dsh`.
 
