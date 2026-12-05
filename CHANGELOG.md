@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.29] - 2026-12-06
+
+### Changed
+
+- Efficiency guidance in the worker prompt is advisory only: prefer targeted reads,
+  do not re-read unchanged files, keep command output focused. No turn limit, no
+  file-read/output byte cap and no turn-based failure are enforced.
+- Per-run telemetry keeps `turns`, provider token usage and a
+  `promptTokensPerTurn` context-growth proxy; high reported turns remain
+  successful telemetry and only real acceptance decides failure.
+
+### Tests
+
+- non-blocking guidance and a 120-turn/4M-token run still finishing done; 323 tests pass.
+
 ### Published
 
 - npm: `dsh-hive-runner@1.0.28` on 2026-12-06.

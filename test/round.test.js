@@ -1479,3 +1479,33 @@ test('a failed acceptance is verified once and fails the card without another wo
   assert.equal(calls.filter(([name]) => name === 'acceptance').length, 1, 'acceptance runs once');
   assert.equal(calls.filter(([name]) => name === 'done').length, 0);
 });
+
+test('efficiency guidance is non-blocking and high reported turns do not fail a card', async () => {
+  const prompt = renderPrompt(card('c1'));
+  assert.match(prompt, /Efficiency suggestions \(non-blocking\)/);
+  assert.match(prompt, /do not re-read the same file/);
+  assert.doesNotMatch(prompt, /max(?:imum)? turns|8KB|16KB|hard limit/i);
+
+  const repo = tempRunRepo();
+  try {
+    const { commands, calls } = makeCommands();
+    const { ctx } = makeCtx({
+      startResult: {
+        stopReason: 'completed',
+        output: [{ type: 'text', text: 'done' }],
+        usage: { prompt_tokens: 4_000_000, completion_tokens: 10_000 },
+        turns: 120,
+      },
+    });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done', 'turn count is telemetry, not a hard failure');
+    assert.equal(calls.some(([name]) => name === 'fail'), false);
+    const stored = readRun(repo, 'c1');
+    assert.equal(stored.turns, 120);
+    assert.equal(stored.usage.turns, 120);
+    assert.equal(stored.usage.promptTokensPerTurn, Math.round(4_000_000 / 120));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
