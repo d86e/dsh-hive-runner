@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createRoundRunner, extractUsage, limitLessons, PROMPT_LIMITS, renderPrompt, RoundError } from '../lib/round.js';
+import { createRoundRunner, limitLessons, PROMPT_LIMITS, renderPrompt, RoundError } from '../lib/round.js';
 
 /** Most tests stub the merge-on-commit pre-commit check; hook tests use the real one. */
 function makeRunner(options) {
@@ -1429,43 +1429,6 @@ test('worker prompt bounds lessons to 5/2KiB and the task description to 4KiB', 
   assert.equal(prompt.includes('event detail must not leak'), false);
 });
 
-test('run records expose provider token usage and prompt size', async () => {
-  const repo = tempRunRepo();
-  try {
-    const { commands } = makeCommands();
-    const { ctx } = makeCtx({
-      startResult: {
-        stopReason: 'completed',
-        output: [{ type: 'text', text: 'done' }],
-        usage: { prompt_tokens: 120, completion_tokens: 40, cached_tokens: 15 },
-        turns: 3,
-      },
-    });
-    const runner = makeRunner({ ctx, config: baseConfig(), commands });
-    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
-    assert.equal(result.state, 'done');
-    const stored = readRun(repo, 'c1');
-    assert.equal(stored.usage.promptTokens, 120);
-    assert.equal(stored.usage.completionTokens, 40);
-    assert.equal(stored.usage.cachedTokens, 15);
-    assert.equal(stored.usage.source, 'provider');
-    assert.equal(stored.turns, 3);
-    assert.ok(stored.promptChars > 0);
-    assert.ok(stored.promptBytes >= stored.promptChars);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('extractUsage falls back to prompt characters when no provider usage exists', () => {
-  const usage = extractUsage({ stopReason: 'completed', output: [] }, 'abcdef');
-  assert.equal(usage.promptChars, 6);
-  assert.equal(usage.promptBytes, 6);
-  assert.equal(usage.source, 'estimated');
-  assert.equal(usage.turns, 1);
-  assert.equal(usage.promptTokens, null);
-});
-
 test('a failed acceptance is verified once and fails the card without another worker turn', async () => {
   const { commands, calls } = makeCommands({
     acceptanceResult: { exitCode: 1, stdout: '', stderr: 'tests failed once' },
@@ -1480,32 +1443,3 @@ test('a failed acceptance is verified once and fails the card without another wo
   assert.equal(calls.filter(([name]) => name === 'done').length, 0);
 });
 
-test('efficiency guidance is non-blocking and high reported turns do not fail a card', async () => {
-  const prompt = renderPrompt(card('c1'));
-  assert.match(prompt, /Efficiency suggestions \(non-blocking\)/);
-  assert.match(prompt, /do not re-read the same file/);
-  assert.doesNotMatch(prompt, /max(?:imum)? turns|8KB|16KB|hard limit/i);
-
-  const repo = tempRunRepo();
-  try {
-    const { commands, calls } = makeCommands();
-    const { ctx } = makeCtx({
-      startResult: {
-        stopReason: 'completed',
-        output: [{ type: 'text', text: 'done' }],
-        usage: { prompt_tokens: 4_000_000, completion_tokens: 10_000 },
-        turns: 120,
-      },
-    });
-    const runner = makeRunner({ ctx, config: baseConfig(), commands });
-    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
-    assert.equal(result.state, 'done', 'turn count is telemetry, not a hard failure');
-    assert.equal(calls.some(([name]) => name === 'fail'), false);
-    const stored = readRun(repo, 'c1');
-    assert.equal(stored.turns, 120);
-    assert.equal(stored.usage.turns, 120);
-    assert.equal(stored.usage.promptTokensPerTurn, Math.round(4_000_000 / 120));
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
-});

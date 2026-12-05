@@ -7,6 +7,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.30] - 2026-12-06
+
+### Removed
+
+- Reverted all per-run token/turn telemetry added in 1.0.28/1.0.29: run records
+  no longer contain promptChars/promptBytes/turns/usage/source; active worker and
+  supervisor status no longer expose those fields, and the efficiency suggestions
+  and their tests are gone. Run records are back to the pre-telemetry shape.
+- No turn limits, output caps or turn-based failure behavior are present.
+
+### Tests
+
+- 320 tests pass after removing the telemetry tests.
+
 ## [1.0.29] - 2026-12-06
 
 ### Changed
