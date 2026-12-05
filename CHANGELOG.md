@@ -25,6 +25,10 @@ iterations of the plugin before this repository was published.
   repository (plus an aggregate `claimedButOrphaned` at the top level), so a panel
   can distinguish recovered stale claims from real in-flight work.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.10` on 2026-12-05.
+
 ## [1.0.9] - 2026-12-05
 
 ### Removed
