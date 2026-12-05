@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.34] - 2026-12-06
+
+### Fixed
+
+- `hive_events` now has an incremental `afterKey` cursor: byte-offset reads plus
+  prefix/anchor hashes, no whole-file JSON parse on append, and a `reset=true`
+  rebase when the log is pruned or rewritten. `after` is exposed on the tool.
+- Ready dispatch is bounded to a 200-task page (`listReady` passes `limit` to
+  `hive-tasks ready`) instead of materializing every ready task each tick; the
+  ready tool also defaults to a bounded page.
+- Task list pagination uses a stable `[stateChangedAt,id]` cursor instead of a
+  numeric offset, so inserts/deletes between pages do not shift rows.
+
+### Tests
+
+- event append cursor/no-reparse/prune reset/limit continuation, ready page limit,
+  stable pagination under insert/delete; 342 tests pass.
+
 ## [1.0.33] - 2026-12-06
 
 ### Fixed

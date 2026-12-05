@@ -37,6 +37,7 @@ import {
   escalatedCards,
   INTERVENTION_ESCALATE_AFTER,
   interventionCounts,
+  readEventPage,
   readEvents,
   REBUILD_LIMIT,
   rebuildCounts,
@@ -58,6 +59,7 @@ import {
 } from './lib/queen-boundary.js';
 import { createQueenHiveScopeEnforcer } from './lib/queen-scope.js';
 import { loadOpsPolicy, OPS_ACTIONS, opsDeniedEvent, planOpsAction, runOpsCommand } from './lib/ops.js';
+import { stablePage } from './lib/pagination.js';
 import { createShellRunner } from './lib/shell.js';
 import { auditServices, probePort, serviceStatus } from './lib/services.js';
 import { createRoundRunner } from './lib/round.js';
@@ -567,12 +569,12 @@ export function apply(ctx, config = {}) {
     parameters: {
       repo: repoParameter,
       role: { type: 'string', description: 'Filter by Hive role, for example coder or tester.' },
-      limit: { type: 'number', description: 'Maximum number of tasks.' },
+      limit: { type: 'number', description: 'Maximum number of tasks (default 200).' },
     },
     execute: async (args = {}, exec) => {
       const repo = repoOf(args);
       const cards = await commands.ready(repo, {
-        limit: args.limit,
+        limit: args.limit ?? 200,
         role: args.role,
         signal: exec?.signal,
         session: exec?.agent?.session,
@@ -625,6 +627,8 @@ export function apply(ctx, config = {}) {
       },
       id: { type: 'string', description: 'Task id (show/edit/split/supersede/reopen/retry/rm).' },
       state: { type: 'string', enum: ['pending', 'claimed', 'done', 'failed'], description: 'list: state filter.' },
+      limit: { type: 'number', description: 'list: page size (default 50, max 200).' },
+      cursor: { type: 'string', description: 'list: opaque cursor from the previous list result; stable across board changes.' },
       role: { type: 'string', description: 'list/add/edit: role filter or new role for the task(s).' },
       title: { type: 'string', description: 'add/edit: task title — only the result itself; never a repo/stage prefix or number prefix (the id carries it), e.g. 实现背景音乐生成 not ai/A5：实现背景音乐生成.' },
       goal: { type: 'string', description: 'add: goal of the task (hive-tasks 1.9 edit cannot change it).' },
@@ -653,6 +657,15 @@ export function apply(ctx, config = {}) {
       const action = String(args.action ?? '');
       if (action === 'list') {
         const cards = await commands.list(repo, { state: args.state, role: args.role }, options);
+        if (args.limit !== undefined || args.cursor !== undefined) {
+          const page = stablePage(cards, { limit: args.limit, cursor: args.cursor });
+          return jsonText({
+            items: page.items.map((card) => withLastRun(repo, card)),
+            total: page.total,
+            cursor: page.cursor,
+            hasMore: page.hasMore,
+          });
+        }
         return jsonText(cards.map((card) => withLastRun(repo, card)));
       }
       if (action === 'show') {
@@ -932,16 +945,24 @@ export function apply(ctx, config = {}) {
     name: 'hive_events',
     description:
       'Read the tail of .hive/events.jsonl (newest first), optionally filtered by kind or task. '
+      + 'Pass the returned afterKey as after on the next call to read only appended events; '
+      + 'a reset=true result means the log was pruned/rewritten and the cursor was rebased. '
       + 'Use kind=arch_review to see which accepted tasks were reviewed and with what findings.',
     parameters: {
       repo: repoParameter,
       kind: { type: 'string', description: 'Filter by event kind, for example arch_review.' },
       task: { type: 'string', description: 'Filter by task id.' },
+      after: { type: 'string', description: 'Opaque afterKey from a previous hive_events result; returns appended events only.' },
       limit: { type: 'number', description: 'Maximum number of events (default 50).' },
     },
     execute: async (args = {}) => {
       const repo = repoOf(args);
-      return jsonText(readEvents(repo, { kind: args.kind, task: args.task, limit: args.limit }));
+      return jsonText(readEventPage(repo, {
+        kind: args.kind,
+        task: args.task,
+        limit: args.limit,
+        after: args.after,
+      }));
     },
   });
 

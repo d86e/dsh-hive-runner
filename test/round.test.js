@@ -161,7 +161,9 @@ test('listReady returns every ready card by default and filters disabled roles',
   const { ctx } = makeCtx();
   const unlimited = makeRunner({ ctx, config: baseConfig(null), commands });
   assert.equal((await unlimited.listReady(REPO)).length, 3);
-  assert.deepEqual(calls.at(-1), ['ready', REPO, { signal: undefined, session: undefined }]);
+  assert.deepEqual(calls.at(-1), ['ready', REPO, { signal: undefined, session: undefined, limit: 200 }]);
+  await unlimited.listReady(REPO, { limit: 7 });
+  assert.deepEqual(calls.at(-1), ['ready', REPO, { signal: undefined, session: undefined, limit: 7 }]);
 
   const { commands: queenCommands } = makeCommands({ readyCards: [card('c1'), card('q1', 'queen')] });
   const capped = makeRunner({

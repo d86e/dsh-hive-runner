@@ -12,6 +12,7 @@ import {
   ARCH_REVIEW_KIND,
   EVENTS_FILE,
   normalizeFindings,
+  readEventPage,
   readEvents,
 } from '../lib/events.js';
 
@@ -133,4 +134,58 @@ test('appendEvent rejects a non-object event', () => {
   const repo = tempRepo();
   assert.throws(() => appendEvent(repo, null), /event must be an object/);
   assert.throws(() => appendEvent(repo, []), /event must be an object/);
+});
+
+test('readEventPage returns an afterKey and only appended events', () => {
+  const repo = tempRepo();
+  try {
+    appendEvent(repo, { ts: '2026-12-06T00:00:00.000Z', actor: 'a', kind: 'one' });
+    appendEvent(repo, { ts: '2026-12-06T00:00:01.000Z', actor: 'a', kind: 'two' });
+    const first = readEventPage(repo, { limit: 10 });
+    assert.deepEqual(first.events.map((event) => event.kind), ['two', 'one']);
+    assert.equal(first.reset, false);
+    assert.equal(typeof first.afterKey, 'string');
+
+    appendEvent(repo, { ts: '2026-12-06T00:00:02.000Z', actor: 'a', kind: 'three' });
+    const second = readEventPage(repo, { after: first.afterKey, limit: 10 });
+    assert.equal(second.reset, false);
+    assert.deepEqual(second.events.map((event) => event.kind), ['three']);
+    assert.notEqual(second.afterKey, first.afterKey);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('readEventPage resets its cursor after the event log is pruned/rewritten', () => {
+  const repo = tempRepo();
+  try {
+    appendEvent(repo, { ts: '2026-12-06T00:00:00.000Z', actor: 'a', kind: 'old-one' });
+    appendEvent(repo, { ts: '2026-12-06T00:00:01.000Z', actor: 'a', kind: 'old-two' });
+    const first = readEventPage(repo, { limit: 10 });
+    assert.equal(typeof first.afterKey, 'string');
+    fs.writeFileSync(path.join(repo, EVENTS_FILE), JSON.stringify({ ts: '2026-12-06T00:00:02.000Z', actor: 'a', kind: 'new-after-prune' }) + '\n');
+    const second = readEventPage(repo, { after: first.afterKey, limit: 10 });
+    assert.equal(second.reset, true);
+    assert.deepEqual(second.events.map((event) => event.kind), ['new-after-prune']);
+    assert.equal(typeof second.afterKey, 'string');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('an after page with a limit does not skip the remaining appended events', () => {
+  const repo = tempRepo();
+  try {
+    appendEvent(repo, { kind: 'seed' });
+    const first = readEventPage(repo, { limit: 10 });
+    appendEvent(repo, { kind: 'new-1' });
+    appendEvent(repo, { kind: 'new-2' });
+    appendEvent(repo, { kind: 'new-3' });
+    const page1 = readEventPage(repo, { after: first.afterKey, limit: 2 });
+    assert.deepEqual(page1.events.map((event) => event.kind), ['new-1', 'new-2']);
+    const page2 = readEventPage(repo, { after: page1.afterKey, limit: 2 });
+    assert.deepEqual(page2.events.map((event) => event.kind), ['new-3']);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });
