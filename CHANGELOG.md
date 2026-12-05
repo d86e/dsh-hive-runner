@@ -7,6 +7,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.21] - 2026-12-05
+
+### Fixed
+
+- Concurrency limits are discoverable for roles that only appear on the board: each
+  repo status now exposes `taskRoles` and every `roles[role]` carries `source` =
+  `limits.json` | `config` | `default`. An undefined role such as `worker` can set its
+  cap in `.hive/limits.json` (e.g. `{"worker": 20}`) and the panel can see both the
+  effective limit and its source; without a file entry it falls back to
+  `defaultRoleConcurrency` with `source: "default"`.
+- Creating a card (`hive_tasks add`, and intervention-created cards) calls
+  `hiveSupervisor.wake(repo)`, so an idle repository with 120 s backoff is re-checked
+  immediately instead of waiting for the next idle window; `wakeRequested` is honored
+  when a drain finishes.
+
+### Tests
+
+- limits file role source, board-only task role in status, `worker=20` live up to 20,
+  default fallback/source, and wake-on-new-card dispatch; 288 tests pass.
+
 ## [1.0.20] - 2026-12-05
 
 ### Fixed

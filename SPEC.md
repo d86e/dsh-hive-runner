@@ -124,7 +124,10 @@ wrong method -> `405` (`hive/method-not-allowed`).
 ```
 
 - `roles[role].limit` — effective live-agent cap (persisted file > repo config >
-  global role config > `defaultRoleConcurrency`).
+  global role config > `defaultRoleConcurrency`), with `roles[role].source` =
+  `limits.json` | `config` | `default`.
+- `taskRoles` — roles actually present on the board, including roles absent from
+  `roles.yaml`/config; they appear in `roles` with their effective limit and source.
 - `roles[role].live` — agents running right now; a finished agent frees its slot
   immediately.
 - `roles[role].queued` — fetched tasks waiting for a slot; they do not count as live.

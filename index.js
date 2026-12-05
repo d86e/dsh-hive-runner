@@ -655,6 +655,7 @@ export function apply(ctx, config = {}) {
           reviewOf: args.reviewOf,
           draft: args.draft,
         }, options);
+        supervisor.wake(repo);
         return jsonText({ ok: true, card });
       }
       if (action === 'edit') {
@@ -1171,6 +1172,7 @@ export function apply(ctx, config = {}) {
         sessionId: args.sessionId,
         actor,
       });
+      if (newCards.length > 0) supervisor.wake(repo);
       const events = readEvents(repo, { limit: 500 });
       const count = interventionCounts(events).get(cardId) ?? 1;
       let escalated = false;

@@ -115,8 +115,8 @@ test('default is five live workers per role; queued cards do not take a slot', a
   assert.deepEqual(gate.started.sort(), ['c1', 'c2', 'c3', 'c4', 'c5']);
   let status = h.status();
   assert.equal(status.state, 'running');
-  assert.deepEqual(status.roles.coder, { limit: 5, live: 5, queued: 3 });
-  assert.deepEqual(status.roles.tester, { limit: 5, live: 0, queued: 0 });
+  assert.deepEqual(status.roles.coder, { limit: 5, live: 5, queued: 3, source: 'config' });
+  assert.deepEqual(status.roles.tester, { limit: 5, live: 0, queued: 0, source: 'config' });
 
   // Completion frees the slot immediately: the next card starts without waiting
   // for the other four workers.
@@ -212,7 +212,7 @@ test('no ready cards backs off and resets live counters', async () => {
   let status = h.status();
   assert.equal(status.state, 'backoff');
   assert.equal(status.nextAttemptAt, new Date(T0 + IDLE).toISOString());
-  assert.deepEqual(status.roles.coder, { limit: 5, live: 0, queued: 0 });
+  assert.deepEqual(status.roles.coder, { limit: 5, live: 0, queued: 0, source: 'config' });
   assert.equal(status.lastRoundAt, null);
 });
 
@@ -357,7 +357,7 @@ test('status exposes per-role limit/live/queued and the configured defaults', as
   for (const key of ['repo', 'state', 'lastRoundAt', 'lastError', 'inFlight', 'paused', 'roles', 'backlog']) {
     assert.ok(Object.hasOwn(status, key), 'missing ' + key);
   }
-  assert.deepEqual(status.roles.coder, { limit: 5, live: 0, queued: 0 });
+  assert.deepEqual(status.roles.coder, { limit: 5, live: 0, queued: 0, source: 'config' });
 });
 
 function tempRepo() {

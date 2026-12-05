@@ -113,7 +113,11 @@ Response:
 ```
 
 - `roles[role].limit` — effective live-agent cap (persisted file > config >
-  `defaultRoleConcurrency`).
+  `defaultRoleConcurrency`), with `roles[role].source` = `limits.json` | `config` |
+  `default`.
+- `taskRoles` — roles present on the board even when `roles.yaml`/config omit them;
+  they are merged into `roles` with their limit/source so the panel can discover and set
+  them.
 - `roles[role].live` — task agents running **now**; a completed agent frees
   its slot immediately.
 - `roles[role].queued` — fetched tasks waiting for a slot (they do not count

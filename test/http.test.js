@@ -71,7 +71,7 @@ test('GET ?op=status returns the supervisor, per-repository and per-role state',
   assert.equal(body.queenSessionId, null);
   assert.equal(body.waiting, 'no-queen-session');
   assert.equal(repo.waiting, 'no-queen-session');
-  assert.deepEqual(repo.roles.coder, { limit: 5, live: 0, queued: 0 });
+  assert.deepEqual(repo.roles.coder, { limit: 5, live: 0, queued: 0, source: 'default' });
   assert.deepEqual(repo.backlog, { queued: 0, inFlight: 0, completed: 0 });
 });
 
@@ -160,8 +160,8 @@ test('POST ?op=limits applies role limits immediately and returns the new state'
   const body = await response.json();
   assert.equal(body.ok, true);
   assert.equal(body.op, 'limits');
-  assert.deepEqual(body.repo.roles.coder, { limit: 1, live: 0, queued: 0 });
-  assert.deepEqual(body.repo.roles.tester, { limit: 0, live: 0, queued: 0 });
+  assert.deepEqual(body.repo.roles.coder, { limit: 1, live: 0, queued: 0, source: 'default' });
+  assert.deepEqual(body.repo.roles.tester, { limit: 0, live: 0, queued: 0, source: 'default' });
 });
 
 test('op=limits persists to <repo>/.hive/limits.json and is restored on restart', async () => {
