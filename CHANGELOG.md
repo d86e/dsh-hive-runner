@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.6] - 2026-12-05
+
+### Diagnostics
+
+- `apply()` now writes `/tmp/dsh-hive-runner-probe.json` (an ISO timestamp) when the
+  plugin is mounted. This is a diagnostic marker only: it answers whether the desktop
+  profile actually runs the plugin's `apply()` at all, separating a load/compatibility
+  problem from a runtime behavior problem. No behavior, API or config change.
+
 ## [1.0.5] - 2026-12-05
 
 ### Fixed
