@@ -50,6 +50,7 @@ Response:
   "lastTickAt": "2026-12-04T00:00:00.000Z",
   "lastDiscoverError": null,
   "pendingAnomalies": 0,
+  "pendingCheckpoints": 0,
   "repoCount": 1,
   "claimedButOrphaned": 0,
   "workerSessionIds": ["worker-session-id"],
@@ -110,6 +111,8 @@ Response:
   against `live`).
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or
   last drain.
+- `pendingCheckpoints` — progress checkpoints queued while no live queen Session was
+  available; the next patrol/queen registration flushes them.
 - `repos` / `repoCount` — the repositories the supervisor currently tracks; this is the
   status-visible registry the panel renders. Runtime additions go through
   `hiveSupervisor.addRepo(repo)` (absolute path, initialized Hive repository, idempotent).
@@ -262,6 +265,7 @@ auto-pause failure budget; status exposes `claimedButOrphaned`,
 | `lib/anomalies.js` | Supervision anomaly feed: coalescing per (kind, repo, task id), bounded queue, pending/delivered state, compact digest |
 | `lib/notify.js` | Queen message injection: resolve the live Agent for the registered Session and deliver one identified user-role message (followup/steer/inject) |
 | `lib/patrol.js` | 5-minute queen patrol: run the optional audit hook, scan supervisor status for auto-pause/environment/heartbeat/timeout anomalies, flush one digest, stay silent when healthy |
+| `lib/checkpoint.js` | Progress checkpoints: drained/all-done/gate-advance/idle triggers, task/event digest, state-signature dedup and pending queue |
 | `lib/gates.js` | Gate pipeline: tag classification (`gate:group`, `gate:overall`), phase computation (base -> group -> overall -> released/no-overall), release readiness and dispatch filtering |
 | `lib/audit.js` | Patrol audit: done tasks without an `arch_review` event become `arch-review-missing` anomalies; more than three `queen_intervention` events on one stuck task write `queen_escalation` and raise the red-flag anomaly |
 | `lib/events.js` | `.hive/events.jsonl` append/read plus the `arch_review`, `queen_intervention`, `queen_escalation` and `queen_boundary_violation` event contracts |
@@ -313,6 +317,26 @@ lessons, and the supervisor feeds it anomalies. The design constraints:
 - **Pending fallback**: every undelivered entry stays in memory and is exposed by
   `hive_anomalies` / `GET ?op=pending`; the next queen registration or patrol flushes
   it. This is the documented degradation path when no Session is live.
+
+### Progress checkpoints
+
+A patrol also reports progress, not only problems. `lib/checkpoint.js` runs from the
+patrol inspect hook for every registered repository and sends a checkpoint when:
+
+1. the queue is drained (no pending/claimed tasks, including failed ones) and at
+   least `checkpointDrainMs` (default 10 min) passed since the last checkpoint;
+2. all tasks are done, or the gate phase advanced / `releaseReady` flipped true;
+3. no ready task exists while unfinished tasks remain, continuously for
+   `checkpointIdleMs` (default 10 min).
+
+The digest contains `done/failed/pending/claimed/total`, the last completed task
+titles, gate phase/releaseReady/reason, a bounded summary of events from the last
+10 minutes, the trigger, and the instruction `评估目标是否达成：未达成请继续拆解下一批任务并说明依据；达成请汇总结果并请人类确认发布。`.
+It is delivered through the queen notifier. The state signature (counts + gate +
+releaseReady + recent completed ids) deduplicates it: the same state is sent once and
+only a state change re-arms it. Without a live queen Session the checkpoint is kept in
+the controller's pending list (status `pendingCheckpoints`) and flushed by the next
+patrol or queen registration; it never falls through to an anomaly digest.
 
 ### Tool boundary: hard veto through `ctx.tools.guard`
 

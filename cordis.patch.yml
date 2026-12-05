@@ -91,6 +91,13 @@
         # card with no review after this grace (the queen reviews finished cards
         # at the next patrol).
         archReviewGraceMs: 600000
+        # Progress checkpoints (not just anomalies): when the queue drains, all
+        # cards are done, a gate advances, or no ready card exists while goals
+        # remain, the queen gets a digest asking whether the goal is achieved.
+        # checkpointDrainMs is the minimum gap for a drained-queue checkpoint;
+        # checkpointIdleMs is the no-ready duration before the idle checkpoint.
+        checkpointDrainMs: 600000
+        checkpointIdleMs: 600000
         # Subagent provider used to run card workers (spawn is the shipped
         # in-process fresh-child backend).
         provider: spawn

@@ -207,6 +207,8 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
 | `anomalyDebounceMs` | `3000` | 合并成一条摘要前的防抖时间 |
 | `anomalyMax` | `50` | 待投递异常队列上限 |
 | `archReviewGraceMs` | `600000`（10 分钟） | done 任务缺少 `arch_review` 事件多久后被标记 |
+| `checkpointDrainMs` | `600000`（10 分钟） | 队列排空后两次进度 checkpoint 的最小间隔 |
+| `checkpointIdleMs` | `600000`（10 分钟） | 无 ready 任务多久后触发 idle 进度 checkpoint |
 | `rolesBin` | `null` | `hive roles` 的可执行文件（umbrella `@d86e/hive`），默认退回 `hiveBin` |
 
 ## 环境要求

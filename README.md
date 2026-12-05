@@ -152,6 +152,15 @@ Two guarantees keep this quiet:
   gone the digest stays in the pending list: `hive_anomalies` lists and acknowledges it,
   `hive_supervisor_status` reports `pendingAnomalies`, and the next registered queen
   Session flushes the queue. `notifyQueen: false` keeps the pending list only.
+Progress is reported separately from anomalies: when the queue drains (and at least
+`checkpointDrainMs`, default 10 minutes, passed since the last checkpoint), when every
+task is done or a gate phase advances, or when no task is ready for
+`checkpointIdleMs` (default 10 minutes) while work remains, the queen gets a checkpoint
+digest with task counts, recently completed titles, gate state and the last 10 minutes
+of events. It asks her to evaluate the goal and either split the next batch or summarize
+and ask the human to confirm release. The same state is sent once; a state change
+re-arms it. With no live queen Session the checkpoint stays pending
+(`pendingCheckpoints` in status) and is flushed on the next patrol/registration.
 
 ### The gates the queen orchestrates
 
@@ -290,6 +299,8 @@ written to `docs/CONVENTIONS.md` / `AGENTS.md` / an ADR, not just remembered in 
 | `anomalyDebounceMs` | `3000` | coalescing window before one digest is sent |
 | `anomalyMax` | `50` | bound on the undelivered anomaly queue |
 | `archReviewGraceMs` | `600000` (10 min) | grace before a done task without an `arch_review` event is flagged |
+| `checkpointDrainMs` | `600000` (10 min) | minimum gap between drained-queue progress checkpoints |
+| `checkpointIdleMs` | `600000` (10 min) | no-ready time before the idle progress checkpoint fires |
 | `rolesBin` | `null` | executable for `hive roles` (umbrella `@d86e/hive`); falls back to `hiveBin` |
 
 ## Requirements

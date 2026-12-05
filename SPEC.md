@@ -120,6 +120,8 @@ wrong method -> `405` (`hive/method-not-allowed`).
   immediately.
 - `roles[role].queued` — fetched tasks waiting for a slot; they do not count as live.
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or last drain.
+- `pendingCheckpoints` — progress checkpoints queued while no live queen Session was
+  available; the next patrol/queen registration flushes them.
 - `repos` / `repoCount` — the status-visible repository registry. `hiveSupervisor.addRepo(repo)`
   adds one at runtime (absolute path, must be an initialized Hive repository; idempotent;
   rejects a relative or uninitialized path).
@@ -372,7 +374,22 @@ Agent exists the digest is *not* marked delivered: it stays pending, is listed b
 flushed by the next `setQueenSession` registration or patrol tick. A healthy swarm
 delivers nothing.
 
-### 8.6.1 Queen tool boundary
+### 8.6.1 Progress checkpoints
+
+The patrol also sends a progress digest to the queen (not just anomalies): (1) the
+queue is drained — no pending/claimed tasks, including failed ones — and at least
+`checkpointDrainMs` (default 10 min) passed since the last checkpoint; (2) all tasks
+are done or the gate phase advanced / `releaseReady` became true; (3) no ready task
+exists while unfinished tasks remain, continuously for `checkpointIdleMs` (default
+10 min). The digest carries done/failed/pending/claimed/total counts, recent completed
+task titles, gate phase/releaseReady, a bounded last-10-minute event summary, the
+trigger, and the instruction: `评估目标是否达成：未达成请继续拆解下一批任务并说明依据；
+达成请汇总结果并请人类确认发布。`. The same state is sent once (state signature =
+counts + gate + recent completed ids); a change re-arms it. With no live queen
+Session it stays pending (`status.pendingCheckpoints`) and is flushed by the next
+patrol or queen registration.
+
+### 8.6.2 Queen tool boundary
 
 DSH's `ctx.tools.guard` lets a plugin veto a tool call after pre-execute policy and
 before the body. The runner registers one global guard. A Session is recognized as

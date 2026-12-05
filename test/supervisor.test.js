@@ -810,3 +810,7 @@ test('supervisor exposes worker Session ids and detects worker Sessions', () => 
   assert.deepEqual(h.supervisor.status().workerSessionIds.sort(), ['worker-1', 'worker-2']);
   assert.deepEqual(h.status().workers.map((worker) => worker.sessionId), ['worker-1', 'worker-2']);
 });
+test('status exposes the pending checkpoint count', () => {
+  const h = harness({ pendingCheckpoints: () => 2 });
+  assert.equal(h.supervisor.status().pendingCheckpoints, 2);
+});

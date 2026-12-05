@@ -41,6 +41,7 @@ import { createArchReviewAudit } from './lib/audit.js';
 import { createHiveRunnerRoute } from './lib/http.js';
 import { RepoLimits } from './lib/limits.js';
 import { createAnomalyFeed } from './lib/anomalies.js';
+import { createCheckpointController } from './lib/checkpoint.js';
 import { createQueenNotifier, deliverToSession } from './lib/notify.js';
 import { createPatrol } from './lib/patrol.js';
 import { drainQueue } from './lib/queue.js';
@@ -127,6 +128,8 @@ export function apply(ctx, config = {}) {
   const anomalies = createAnomalyFeed({ max: resolved.anomalyMax });
   /** @type {ReturnType<typeof createPatrol> | undefined} */
   let patrol;
+  /** @type {ReturnType<typeof createCheckpointController> | undefined} */
+  let checkpoint;
   function recordAnomaly(event) {
     try {
       anomalies.push(event);
@@ -241,8 +244,10 @@ export function apply(ctx, config = {}) {
     onAnomaly: (event) => recordAnomaly(event),
     onQueenSession: () => {
       if (patrol !== undefined) patrol.flushPending();
+      if (checkpoint !== undefined) checkpoint.flushPending();
     },
     pendingAnomalies: () => anomalies.pendingCount(),
+    pendingCheckpoints: () => (checkpoint === undefined ? 0 : checkpoint.pendingCount()),
     logger: console,
     debug: resolved.debug,
   });
@@ -268,7 +273,36 @@ export function apply(ctx, config = {}) {
           log('warn', 'arch review audit failed for ' + repo + ': ' + (error instanceof Error ? error.message : String(error)));
         }
       }
+      // Progress checkpoints: drained/all-done/gate-advance/idle goals. Delivery
+      // is direct; failures stay pending in the checkpoint controller.
+      try {
+        await checkpoint.tick();
+        checkpoint.flushPending();
+      } catch (error) {
+        log('warn', 'checkpoint tick failed', error);
+      }
     },
+    log,
+  });
+
+  checkpoint = createCheckpointController({
+    supervisor,
+    notifier: resolved.notifyQueen ? notifier : undefined,
+    loadBoard: async (repo) => {
+      const tasks = await commands.list(repo, {});
+      let ready = null;
+      try {
+        ready = await commands.ready(repo, { limit: 500 });
+      } catch {
+        // Without a ready list only the idle-no-ready trigger is disabled; the
+        // drained/all-done/gate triggers still work from the full board.
+        ready = null;
+      }
+      return { tasks, ready };
+    },
+    loadEvents: (repo) => readEvents(repo, { limit: 100 }),
+    drainMs: resolved.checkpointDrainMs,
+    idleMs: resolved.checkpointIdleMs,
     log,
   });
 

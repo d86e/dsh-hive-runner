@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.13] - 2026-12-05
+
+### Added
+
+- Progress checkpoints delivered to the queen: the patrol now reports progress, not
+  only anomalies. Triggers: a drained queue (no pending/claimed, at least
+  `checkpointDrainMs` since the last checkpoint), all tasks done / gate phase advance /
+  `releaseReady` flip, or no ready task for `checkpointIdleMs` while unfinished goals
+  remain. The digest carries done/failed/pending/claimed/total counts, recent completed
+  titles, gate phase/releaseReady, a bounded last-10-minute event summary and the
+  instruction to evaluate the goal (split the next batch, or summarize and ask the human
+  to confirm release). A state signature deduplicates it; no live queen Session keeps
+  checkpoints pending (`status.pendingCheckpoints`) until the next patrol/registration.
+- New config keys `checkpointDrainMs` / `checkpointIdleMs` (defaults 600000).
+
 ## [1.0.12] - 2026-12-05
 
 ### Fixed
