@@ -20,6 +20,10 @@ iterations of the plugin before this repository was published.
   it), uninitialized repositories and worker/child Sessions stay allowed, and the
   existing registered-queen path is kept as compatibility.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.3` on 2026-12-05.
+
 ## [1.0.2] - 2026-12-05
 
 ### Tests
