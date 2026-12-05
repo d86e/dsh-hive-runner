@@ -346,15 +346,18 @@ delivers nothing.
 ### 8.6.1 Queen tool boundary
 
 DSH's `ctx.tools.guard` lets a plugin veto a tool call after pre-execute policy and
-before the body. The runner registers one global guard: when the calling Session id
-equals `queenSessionId` and the tool is `subagent`, `subagent_fork` or
-`subagent_claude_code`, the call fails with
+before the body. The runner registers one global guard. A Session is recognized as
+queen when its id equals `queenSessionId` **or** it is an ordinary non-worker Session
+whose cwd contains `.hive/roles/queen.md`; an explicit latest `/queen off` command event
+suppresses the veto for that Session (`/queen on` re-enables it). For the tool
+`subagent`, `subagent_fork` or `subagent_claude_code` the call fails with
 `女王不改代码，请用 hive_tasks 建任务（检测到 <tool> 调用，已拦截...）`; the body never
 runs. The attempt is appended to `<repo>/.hive/events.jsonl` with
 `kind: "queen_boundary_violation"` (`ts`, `actor`, `tool`, `message`, `sessionId`),
 pushed as a `queen-boundary-violation` anomaly so the digest reaches the queen, and
-counted in status (`queenBoundaryViolations`, `lastQueenBoundaryViolation`). The
-guard sees model-requested tool executions only; supervisor dispatch through
+counted in status (`queenBoundaryViolations`, `lastQueenBoundaryViolation`). A cwd-
+recognized queen is also registered through `setQueenSession()` (idempotent) so the
+panel can display it. The guard sees model-requested tool executions only; supervisor dispatch through
 `ctx.subagents.startActivation` and a worker's own subagent calls do not pass through
 it, so the swarm and worker delegation keep working.
 

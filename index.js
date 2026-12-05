@@ -164,11 +164,39 @@ export function apply(ctx, config = {}) {
     if (last !== null) log('warn', 'queen boundary violation blocked:', violation.tool, 'session', violation.sessionId);
   }
 
+  /** Resolve the effective cwd of a tool-calling Session for queen detection. */
+  function resolveQueenBoundaryCwd(agent, session) {
+    const headerCwd = session?.header?.cwd;
+    if (typeof headerCwd === 'string' && headerCwd !== '') return headerCwd;
+    try {
+      const cwd = ctx.get('workingDirectory')?.get?.(session ?? agent?.session);
+      if (typeof cwd === 'string' && cwd !== '') return cwd;
+    } catch {
+      // Fall through: without a cwd the Session cannot be recognized as queen.
+    }
+    return null;
+  }
+
+  /** Idempotently register a cwd-recognized queen so the panel can show it. */
+  function registerDetectedQueen(sessionId, cwd) {
+    try {
+      if (supervisor.queenSession.sessionId === sessionId) return;
+      supervisor.setQueenSession(sessionId);
+      log('info', 'auto-registered initialized queen session', sessionId, 'cwd', cwd);
+    } catch (error) {
+      log('warn', 'auto-registering detected queen failed', error);
+    }
+  }
+
   // DSH tools.guard is evaluated after pre-execute policy/approval and before a
   // tool body; returning a denial makes the call fail without executing it.
+  // Recognition is registration OR an ordinary initialized-repo Session; a
+  // /queen off command event suppresses both paths.
   ctx.effect(() => ctx.tools.guard(createQueenBoundaryGuard({
     queenSession,
     onViolation: recordQueenBoundaryViolation,
+    onQueenDetected: registerDetectedQueen,
+    resolveCwd: resolveQueenBoundaryCwd,
     log,
   })));
 

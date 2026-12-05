@@ -104,8 +104,9 @@ Response:
   against `live`).
 - `backlog` — aggregate `{ queued, inFlight, completed }` for the current or
   last drain.
-- `queenSessionId` — the queen conversation registered by the panel; agents are
-  parented to that Session while its Agent is live. `waiting` is
+- `queenSessionId` — the queen conversation registered by the panel **or detected by
+  the queen tool guard** when an ordinary initialized-repo Session calls a subagent
+  tool; agents are parented to that Session while its Agent is live. `waiting` is
   `"no-queen-session"` until the registration arrives (startup-order hint, not an
   error); the registration is only replaced by a new registration. Status workers and
   run records carry `parentSource: "queen"` when the registered Session parented them.
@@ -288,7 +289,18 @@ needed and is not implemented.
 `ctx.effect`:
 
 - predicate: the tool name is `subagent`, `subagent_fork` or `subagent_claude_code`, and
-  `exec.agent.session.id` equals the registered `queenSessionId`;
+  the calling Session is a queen in one of two ways:
+  1. `exec.agent.session.id` equals the registered `queenSessionId` (legacy/explicit
+     panel registration), or
+  2. it is an ordinary **non-worker** Session whose cwd contains
+     `.hive/roles/queen.md` (a Hive-initialized repository) — this works even when
+     the panel never registered it or the user talks to a new chat session;
+- an explicitly `/queen off`-suppressed Session is always allowed: the latest
+  `command/run { name: "queen", args: "off" | "on" }` event in the Session log wins
+  (the scan also covers events that happened before the plugin restarted);
+- when path 2 recognizes a Session, the guard calls the supervisor's
+  `setQueenSession()` (idempotent) so the panel can display it and future workers
+  use it as parent;
 - denial: `女王不改代码，请用 hive_tasks 建任务（检测到 <tool> 调用，已拦截；请把工作
   拆成任务卡并交给 hive_tasks。）`, with `info.code = QUEEN_BOUNDARY_VIOLATION`;
 - the attempt is appended to `<repo>/.hive/events.jsonl` as
@@ -304,7 +316,10 @@ needed and is not implemented.
   (PTC nested tool calls share the same pipeline and are covered by the predicate).
 
 Tests: `test/queen-boundary.test.js` covers all three vetoed tools, the queen-only
-predicate, the durable event, and the status counters.
+predicate, cwd-role detection and auto-registration, `/queen off` suppression,
+uninitialized repositories, worker/other Sessions, the durable event, the anomaly and
+the status counters; `test/queen-boundary-dispatch.test.js` proves supervisor dispatch
+and worker delegation bypass the guard.
 
 The queen must not edit code or commit: delivery is otherwise prompt-level
 coordination, and the `hive_arch_review` tool only appends an event.

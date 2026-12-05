@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [Unreleased]
+
+### Fixed
+
+- The queen tool boundary no longer depends on the panel having registered one
+  `queenSessionId`. The guard now also recognizes an ordinary non-worker Session
+  whose cwd contains `.hive/roles/queen.md` (a Hive-initialized repository),
+  registers that Session as queen idempotently (so the panel can show it), and
+  vetoes its direct `subagent`/`subagent_fork`/`subagent_claude_code` calls. An
+  explicit `/queen off` command event suppresses the veto (`/queen on` re-enables
+  it), uninitialized repositories and worker/child Sessions stay allowed, and the
+  existing registered-queen path is kept as compatibility.
+
 ## [1.0.2] - 2026-12-05
 
 ### Tests

@@ -128,3 +128,148 @@ test('recording a veto updates the counter, the event log and the anomaly digest
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+function queenRepo() {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-queen-repo-'));
+  fs.mkdirSync(path.join(repo, '.hive', 'roles'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.hive', 'roles', 'queen.md'), '# Queen\n');
+  return repo;
+}
+
+function sessionExecution(name, { sessionId, cwd, events = [], origin, delegationDepth } = {}) {
+  const header = { cwd };
+  if (origin !== undefined) header.origin = origin;
+  if (delegationDepth !== undefined) header.delegationDepth = delegationDepth;
+  return {
+    name,
+    arguments: {},
+    agent: {
+      session: {
+        id: sessionId,
+        header,
+        snapshotEvents: () => events,
+      },
+    },
+  };
+}
+
+test('an unregistered Session in an initialized repo is vetoed and auto-registered', () => {
+  const repo = queenRepo();
+  try {
+    const queenSession = { sessionId: null };
+    const detected = [];
+    const violations = [];
+    const guard = createQueenBoundaryGuard({
+      queenSession,
+      onQueenDetected: (sessionId, cwd) => {
+        detected.push({ sessionId, cwd });
+        queenSession.sessionId = sessionId;
+      },
+      onViolation: (violation) => violations.push(violation),
+    });
+
+    const denial = guard(sessionExecution('subagent', { sessionId: 'chat-session', cwd: repo }));
+    assert.ok(denial !== undefined, 'unregistered initialized-repo Session is vetoed');
+    assert.match(denial.reason, /女王不改代码，请用 hive_tasks 建任务/);
+    assert.deepEqual(detected, [{ sessionId: 'chat-session', cwd: repo }]);
+    assert.equal(violations.length, 1);
+    assert.equal(violations[0].detectedBy, 'cwd-role');
+    assert.equal(violations[0].repo, repo);
+
+    // The production callback registers it; the next call takes the registered
+    // path and registration stays idempotent.
+    assert.equal(queenSession.sessionId, 'chat-session');
+    assert.ok(guard(sessionExecution('subagent_fork', { sessionId: 'chat-session', cwd: repo })) !== undefined);
+    assert.equal(detected.length, 1, 'registration is idempotent');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('registering a cwd-detected queen updates supervisor status for the panel', () => {
+  const repo = queenRepo();
+  try {
+    const supervisor = new HiveSupervisor({ repos: [], logger: false });
+    const guard = createQueenBoundaryGuard({
+      queenSession: supervisor.queenSession,
+      onQueenDetected: (sessionId) => supervisor.setQueenSession(sessionId),
+    });
+    assert.ok(guard(sessionExecution('subagent', { sessionId: 'detected-queen', cwd: repo })) !== undefined);
+    assert.equal(supervisor.status().queenSessionId, 'detected-queen');
+    assert.ok(guard(sessionExecution('subagent', { sessionId: 'detected-queen', cwd: repo })) !== undefined);
+    assert.equal(supervisor.status().queenSessionId, 'detected-queen');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('/queen off suppresses both cwd detection and an existing registration', () => {
+  const repo = queenRepo();
+  try {
+    const offEvents = [{ type: 'command/run', data: { name: 'queen', args: ' off' } }];
+    const onThenOff = [
+      { type: 'command/run', data: { name: 'queen', args: ' on' } },
+      { type: 'command/run', data: { name: 'queen', args: ' off' } },
+    ];
+    const registered = createQueenBoundaryGuard({ queenSession: { sessionId: 'registered-queen' } });
+    assert.ok(registered(sessionExecution('subagent', { sessionId: 'registered-queen', cwd: repo })) !== undefined);
+    assert.equal(
+      registered(sessionExecution('subagent', { sessionId: 'registered-queen', cwd: repo, events: offEvents })),
+      undefined,
+      'explicit /queen off wins over registration',
+    );
+
+    const cwdGuard = createQueenBoundaryGuard({ queenSession: { sessionId: null } });
+    assert.ok(cwdGuard(sessionExecution('subagent', { sessionId: 'cwd-queen', cwd: repo, events: onThenOff })) === undefined);
+    const afterOn = [
+      { type: 'command/run', data: { name: 'queen', args: ' off' } },
+      { type: 'command/run', data: { name: 'queen', args: ' on' } },
+    ];
+    assert.ok(cwdGuard(sessionExecution('subagent', { sessionId: 'cwd-queen', cwd: repo, events: afterOn })) !== undefined);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('an uninitialized repo and worker/other Sessions are allowed', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hive-queen-plain-'));
+  try {
+    const guard = createQueenBoundaryGuard({ queenSession: { sessionId: null } });
+    assert.equal(guard(sessionExecution('subagent', { sessionId: 'plain-chat', cwd: repo })), undefined);
+    assert.equal(guard(sessionExecution('subagent', { sessionId: 'no-cwd' })), undefined);
+    assert.equal(
+      guard(sessionExecution('subagent', { sessionId: 'worker', cwd: '/tmp/queen-repo', origin: 'subagent' })),
+      undefined,
+      'subagent-origin worker Sessions are allowed',
+    );
+    const workerRepo = queenRepo();
+    try {
+      assert.equal(
+        guard(sessionExecution('subagent_fork', { sessionId: 'worker', cwd: workerRepo, origin: 'subagent' })),
+        undefined,
+      );
+      assert.equal(
+        guard(sessionExecution('subagent_fork', { sessionId: 'worker', cwd: workerRepo, delegationDepth: 1 })),
+        undefined,
+      );
+    } finally {
+      fs.rmSync(workerRepo, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+test('resolveCwd can supply the cwd when the Session header has none', () => {
+  const repo = queenRepo();
+  try {
+    const guard = createQueenBoundaryGuard({
+      queenSession: { sessionId: null },
+      resolveCwd: () => repo,
+    });
+    assert.ok(
+      guard(sessionExecution('subagent', { sessionId: 'chat-without-header-cwd' })) !== undefined,
+      'working-directory fallback also recognizes the initialized repo',
+    );
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
