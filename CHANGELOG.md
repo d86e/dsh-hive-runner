@@ -37,6 +37,10 @@ iterations of the plugin before this repository was published.
   `hive_tasks`/`hive_intervene`/`hive_arch_review`/`hive_board`/`hive_events`,
   event-path symlink escape, recovery, and grouped status. 258 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.16` on 2026-12-05.
+
 ## [1.0.15] - 2026-12-05
 
 ### Fixed
