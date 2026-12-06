@@ -198,15 +198,17 @@ the pending list when no live Session exists.
 
 Precedence for one role in one repository:
 
-1. `<repo>/.hive/limits.json` role entry (written by `op=limits`, read at startup,
-   hot-reloaded when mtime/size changes);
-2. `config.roleConcurrency["<abs repo>"]` (repository override in the plugin config);
-3. `config.roleConcurrency[role]` (global role map; default `{ coder: 5, tester: 5 }`);
-4. `config.defaultRoleConcurrency` (default `5`, for every role not listed above).
+1. queen runtime (memory only, 1..cap; dispatch uses min(cap, runtime));
+2. persistent human cap in `<repo>/.hive/limits.json` (written by `op=limits`, read at
+   startup, hot-reloaded when mtime/size changes);
+3. `config.roleConcurrency["<abs repo>"]` (repository override in the plugin config);
+4. `config.roleConcurrency[role]` (global role map; default `{ coder: 5, tester: 5 }`);
+5. `config.defaultRoleConcurrency` (default `5`, for every role not listed above).
 
-The persisted file contains only runtime overrides and is safe to commit. Shape:
-`{ "coder": 2, "tester": 0 }`. A malformed file is ignored, previous values stay and
-`limitsError` is reported in status.
+The persisted file contains only the human cap and is safe to commit: `{ "coder": 2,
+"tester": 0 }`. Runtime is memory-only and never written. A malformed file is ignored,
+previous values stay and `limitsError` is reported in status. Status exposes
+`limits.cap`, `limits.runtime`, `limits.effective` and `limits.difference`.
 
 ## 5. Concurrency and capacity
 
@@ -256,7 +258,7 @@ repository/stage prefixes and `编号：` prefixes (the id carries the number), 
 | `hive_lesson_add` | `repo`, `text`, `scope`, `evidence`, `status` | `hive lesson add` output |
 | `hive_recall` | `repo`, `query` | Applicable lessons |
 | `hive_roles` | `action` = `list`/`add`/`rm` + `name`, `adapter`, `model`, `prompt`, `description`, `force` | `hive roles` output |
-| `hive_supervisor_control` | `action` = `status`/`pause`/`resume`/`limits`, `repo`, `reason`, `roleLimits` | Supervisor/repository snapshot |
+| `hive_supervisor_control` | `action` = `status`/`pause`/`resume`/`limits`/`concurrency`, `repo`, `reason`, `roleLimits` | Supervisor/repository snapshot |
 | `hive_anomalies` | `action` = `list`/`ack`/`patrol`, `ids`, `all`, `limit` | Pending digest queue or one patrol result |
 | `hive_intervene` | `repo`, `action: reopen|split|reassign|pause|abort|fail|guide|supersede|remove|rebuild|escalate`, `card`, `reason`, `cards[]`, `role`, `sessionId` | The intervention event, created tasks, intervention count and escalation flag |
 | `hive_ops` | `repo`, `action: status|pause|resume|limits|run-round|health|diagnose|test|typecheck|build|services`, `args?` | Queen-only operational action result; `diagnose` is restricted to the read-only whitelist, shell actions have a 120 s timeout and 64 KiB cap, and every action/denial appends a `hive_ops` event |

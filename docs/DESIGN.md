@@ -221,7 +221,7 @@ Precedence for one role in one repository:
 4. `config.defaultRoleConcurrency` (default `5`; applies to every role not
    listed above).
 
-The persisted file contains only runtime overrides and is safe to commit. A
+The persisted file contains only the human cap and is safe to commit. Runtime is in memory. A
 malformed file is ignored (previous in-memory values stay, `limitsError` is
 reported in status). File shape:
 

@@ -94,7 +94,7 @@ she must act on. The authoritative contract is `<repo>/.hive/roles/queen.md` (wr
 | `hive_events` | read the event tail (for example every `arch_review` still missing) |
 | `hive_lesson_add`, `hive_recall` | knowledge management: read before planning, write after an episode |
 | `hive_roles` | `list`/`add`/`rm` roles in `.hive/roles.yaml` |
-| `hive_supervisor_status`, `hive_supervisor_control` | status; `pause`/`resume` a repository and `limits` (per-role agent caps) to throttle the swarm |
+| `hive_supervisor_status`, `hive_supervisor_control` | status; `pause`/`resume` a repository, panel `limits` for persistent caps, and queen `concurrency` for temporary in-memory runtime |
 | `hive_anomalies` | `list`/`ack` the pending anomaly digest, `patrol` runs one audit tick now |
 | `hive_intervene` | act on a stuck task (reopen/split/reassign/remove/rebuild/pause/fail/guide/escalate) and record it as an event |
 | `hive_run_round` | run one round on demand (a registered queen Session is required) |
@@ -415,7 +415,12 @@ The per-role limits are controlled from the **Hive panel**:
 3. Changes take effect on the next dispatch (no restart, no plugin reload).
 4. The value is saved to `<repo>/.hive/limits.json`, so it also survives DSH restarts.
    The file is plain JSON and **safe to commit** into the repository, which shares the same
-   limits with every teammate and every machine.
+   limits with every teammate and every machine. These are the persistent **base** limits.
+
+   The queen may set a **runtime concurrency** below the cap through
+   `hive_supervisor_control action=concurrency` (memory only). Dispatch uses
+   `min(cap, runtime)`. Runtime resets to cap on restart or when the human changes
+   the cap; the panel always edits the persistent cap.
 
 The supervisor strip at the top of the Hive view shows the repository state (idle,
 running, backoff, paused), the running agent count and a **resume** control. Pause stops
@@ -469,8 +474,10 @@ accepted as plugin `config`. User-facing keys:
 | `cliTimeoutMs` / `headTimeoutMs` / `acceptanceTimeoutMs` | `120000` / `30000` / `900000` | Command timeouts |
 | `debug` | `false` | Verbose supervisor logging |
 
-`roleConcurrency` is only the initial value and the fallback; the per-repository panel
-values in `.hive/limits.json` take precedence for the roles they contain.
+`roleConcurrency` is only the initial value and the fallback; the per-repository
+**base** values in `.hive/limits.json` take precedence for the roles they contain.
+A queen runtime value (memory only) below the persistent cap limits dispatch until it
+is raised again or reset by a restart/cap change; the panel always edits the cap.
 Repository-specific defaults can also be written in the config with absolute-path keys,
 for example `{ "/abs/repo": { "coder": 3 } }`.
 

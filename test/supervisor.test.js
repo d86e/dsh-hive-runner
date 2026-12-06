@@ -1283,3 +1283,73 @@ test('done claim conflicts are deferrable and never consume the auto-pause failu
   assert.equal(status.resumeAvailable, false);
   assert.match(status.environmentError, /not claimed/);
 });
+
+test('runtime concurrency is separate from the persistent cap and clamps to it', () => {
+  const repo = tempRepo();
+  try {
+    const supervisor = makePersistentSupervisor(repo);
+    supervisor.setRoleLimits(repo, { coder: 5 }, { actor: 'panel', caller: 'http:op=limits', source: 'panel' });
+    supervisor.setRuntimeLimits(repo, { coder: 2 }, { actor: 'queen', caller: 'hive_supervisor_control', reason: 'calm down' });
+    let status = supervisor.status().repos.find((entry) => entry.repo === repo);
+    assert.equal(status.roles.coder.limit, 2);
+    assert.equal(status.roles.coder.source, 'runtime');
+    assert.equal(status.limits.cap.coder, 5);
+    assert.equal(status.limits.runtime.coder, 2);
+    assert.equal(status.limits.effective.coder, 2);
+    assert.equal(typeof status.limits.runtimeSince.coder, 'string');
+    assert.equal(status.limits.difference.coder, 3);
+    assert.equal(supervisor.status().repos.find((entry) => entry.repo === repo).lastConcurrencyChange.actor, 'queen');
+
+    supervisor.setRuntimeLimits(repo, { coder: 4 }, { actor: 'queen' });
+    assert.equal(supervisor.status().repos.find((entry) => entry.repo === repo).roles.coder.limit, 4);
+    supervisor.setRuntimeLimits(repo, { coder: 5 }, { actor: 'queen' });
+    assert.equal(supervisor.status().repos.find((entry) => entry.repo === repo).limits.runtimeSince.coder, undefined);
+    assert.throws(() => supervisor.setRuntimeLimits(repo, { coder: 6 }, { actor: 'queen' }), /must be <= cap 5/);
+    const rejected = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line))
+      .filter((event) => event.kind === 'concurrency_changed' && event.ok === false);
+    assert.equal(rejected.length, 1);
+    assert.match(rejected[0].error, /must be <= cap 5/);
+
+    supervisor.setRoleLimits(repo, { coder: 3 }, { actor: 'panel' });
+    status = supervisor.status().repos.find((entry) => entry.repo === repo);
+    assert.equal(status.limits.cap.coder, 3);
+    assert.equal(status.limits.runtime.coder, 3, 'a smaller human cap clamps runtime');
+    assert.equal(status.roles.coder.limit, 3);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, '.hive', 'limits.json'), 'utf8')), { coder: 3 });
+
+    const restarted = makePersistentSupervisor(repo);
+    const restartedStatus = restarted.status().repos.find((entry) => entry.repo === repo);
+    assert.equal(restartedStatus.limits.cap.coder, 3);
+    assert.equal(restartedStatus.limits.runtime.coder, 3, 'runtime resets to cap after restart');
+    assert.equal(restartedStatus.roles.coder.limit, 3);
+
+    const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.ok(events.some((event) => event.kind === 'concurrency_changed'));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('dispatch honours min(cap, runtime)', async () => {
+  const starts = [];
+  let releaseFirst;
+  const h = harness({
+    ready: { [REPO]: [card('c1'), card('c2'), card('c3')] },
+    runCard: async ({ card: task }) => {
+      starts.push(task.id);
+      if (starts.length === 1) await new Promise((resolve) => { releaseFirst = resolve; });
+      return { id: task.id, state: 'done' };
+    },
+  });
+  h.supervisor.setRuntimeLimits(REPO, { coder: 1 }, { actor: 'queen' });
+  const tick = h.supervisor.tick();
+  for (let attempt = 0; attempt < 100 && starts.length === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.deepEqual(starts, ['c1'], 'runtime=1 allows one live coder');
+  releaseFirst();
+  await tick;
+  assert.equal(starts.length, 3, 'completion refills the single slot');
+});

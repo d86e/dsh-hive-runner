@@ -274,3 +274,36 @@ test('default digest delivery is a <=100-character trigger pointing at hive_anom
   assert.equal(result.chars <= 100, true);
   assert.equal(result.digestItems, 1);
 });
+
+test('the patrol suggests restoring runtime only after 10 minutes of pending work', async () => {
+  const now = Date.parse('2026-01-01T00:20:00.000Z');
+  const oldSince = new Date(now - 11 * 60_000).toISOString();
+  const feed = createAnomalyFeed({ now: () => now });
+  const notifier = fakeNotifier();
+  const status = {
+    repos: [{
+      repo: '/repo',
+      paused: false,
+      consecutiveFailures: 0,
+      environmentError: null,
+      readyCount: 3,
+      backlog: { queued: 2, inFlight: 0, completed: 0 },
+      queue: [],
+      limits: {
+        cap: { coder: 5 },
+        runtime: { coder: 2 },
+        effective: { coder: 2 },
+        difference: { coder: 3 },
+        runtimeSince: { coder: oldSince },
+      },
+    }],
+  };
+  const patrol = createPatrol({ supervisor: fakeSupervisor(status), feed, notifier, now: () => now, compact: false });
+  await patrol.patrol();
+  assert.equal(notifier.digests.length, 1);
+  assert.match(notifier.digests[0], /runtime-underutilized/);
+  assert.match(notifier.digests[0], /action=concurrency/);
+  assert.match(notifier.digests[0], /Patrol does not change runtime/);
+  await patrol.patrol();
+  assert.equal(notifier.digests.length, 1, 'the same hint is not repeated');
+});

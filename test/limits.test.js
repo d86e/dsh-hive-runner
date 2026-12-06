@@ -150,3 +150,51 @@ test('limits are written to a temporary file and atomically renamed', () => {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('queen runtime can move within cap and is memory-only (restart returns cap)', () => {
+  const repo = tmpRepo();
+  try {
+    const limits = store();
+    limits.write(repo, { coder: 5 });
+    limits.setRuntime(repo, { coder: 2 });
+    assert.equal(limits.limitFor(repo, 'coder'), 2);
+    assert.deepEqual(limits.statusFor(repo).runtime, { coder: 2, tester: 5 });
+    assert.equal(limits.statusFor(repo).cap.coder, 5);
+    limits.setRuntime(repo, { coder: 4 });
+    assert.equal(limits.limitFor(repo, 'coder'), 4);
+
+    const restarted = store();
+    assert.equal(restarted.limitFor(repo, 'coder'), 5, 'runtime is memory-only');
+    assert.deepEqual(restarted.statusFor(repo).runtime, { coder: 5, tester: 5 });
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a smaller human cap clamps runtime', () => {
+  const repo = tmpRepo();
+  try {
+    const limits = store();
+    limits.write(repo, { coder: 5 });
+    limits.setRuntime(repo, { coder: 4 });
+    limits.write(repo, { coder: 2 });
+    assert.equal(limits.limitFor(repo, 'coder'), 2);
+    assert.equal(limits.statusFor(repo).runtime.coder, 2);
+    limits.write(repo, { coder: 7 });
+    assert.equal(limits.statusFor(repo).runtime.coder, 7, 'cap change resets runtime to cap');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('runtime above cap is rejected', () => {
+  const repo = tmpRepo();
+  try {
+    const limits = store();
+    limits.write(repo, { coder: 2 });
+    assert.throws(() => limits.setRuntime(repo, { coder: 3 }), /must be <= cap 2/);
+    assert.throws(() => limits.setRuntime(repo, { coder: 0 }), /at least 1/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

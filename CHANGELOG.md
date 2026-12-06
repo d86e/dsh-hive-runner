@@ -7,6 +7,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.40] - 2026-12-06
+
+### Changed
+
+- Concurrency is split into a persistent human/config **cap** and a memory-only
+  queen **runtime** (1..cap). Dispatch uses `min(cap, runtime)`; runtime defaults
+  to cap on startup/cap change and resets to cap after a restart.
+- The queen sets runtime with `hive_supervisor_control action=concurrency`;
+  over-cap values are rejected and recorded as `concurrency_changed` (ok=false).
+  A queen cap change remains rejected; panel/human writes persist the cap.
+- Status exposes `limits.cap`, `limits.runtime`, `limits.effective`, the cap/runtime
+  difference and `runtimeSince`.
+- Patrol nudges the queen after 10 minutes of runtime below cap with pending work;
+  it only suggests restoration and never changes runtime.
+
+### Tests
+
+- runtime within cap up/down, over-cap rejection event, restart/cap default, cap
+  change reset/clamp, dispatch honoring effective, patrol hint; 356 tests pass.
+
 ## [1.0.39] - 2026-12-06
 
 ### Changed
@@ -1140,11 +1160,3 @@ without editing code or claiming cards.
   `frozenSkipped` and `lastSkipReason`.
 - A resident `HiveSupervisor` in the DSH host process: ticks every 30 s, reads the
   ready cards of every configured repository and drains one repository at a time, while
-  the Web UI can be closed and DSH keeps running.
-- One DSH subagent worker per card, with live-only per-role slot accounting: a waiting
-  card does not occupy a slot and a finished worker frees it immediately.
-- Per-role worker limits (default 5 live workers per role; 0 pauses a role), editable
-  from the Hive panel's Runner tab, persisted to `<repo>/.hive/limits.json` and hot
-  reloaded on change.
-- Per-repository pause/resume, exponential backoff when idle or failing, and auto-pause
-  after three consecutive round exceptions (manual resume required).

@@ -54,7 +54,6 @@ import { createPatrol } from './lib/patrol.js';
 import { drainQueue } from './lib/queue.js';
 import {
   createQueenBoundaryGuard,
-  enforceHumanOnlyLimits,
   hasQueenRole,
   isQueenSuppressed,
   recordQueenBoundaryViolation as recordQueenBoundaryAttempt,
@@ -851,13 +850,13 @@ export function apply(ctx, config = {}) {
       'Queen-only operational actions inside one repository. action=status|pause|resume|limits|run-round|health|'
       + 'diagnose|test|typecheck|build|services. Only diagnose runs a command, restricted to git status/log/diff/show, ls, '
       + 'curl 127.0.0.1 and lsof (plus <repo>/.hive/ops.yaml extensions); test/typecheck/build run the fixed pnpm script. '
-      + 'Source-changing commands and long-running dev/serve/watch are rejected. limits is human-only: a queen Session '
-      + 'limits call is rejected (并发上限只能由人类设置). Shell actions use a 120s timeout and '
+      + 'Source-changing commands and long-running dev/serve/watch are rejected. limits is human-only '
+      + '(concurrency is set with hive_supervisor_control action=concurrency). Shell actions use a 120s timeout and '
       + '64 KiB output cap. Every action/denial appends a hive_ops event.',
     parameters: {
       repo: repoParameter,
       action: { type: 'string', enum: [...OPS_ACTIONS], description: 'Action to perform.' },
-      args: { type: 'object', additionalProperties: true, description: 'diagnose: command/args; pause: {reason}; limits: {roleLimits}; run-round: {agent,ttl}; services: none.' },
+      args: { type: 'object', additionalProperties: true, description: 'diagnose: command/args; pause: {reason}; limits: human-only cap change; run-round: {agent,ttl}; services: none.' },
     },
     execute: async (args = {}, exec = {}) => {
       const session = exec?.agent?.session;
@@ -873,17 +872,6 @@ export function apply(ctx, config = {}) {
       if (!queen) throw new Error('hive_ops 仅女王可用');
       const actor = actorFor(exec);
       const repo = repoOf(args);
-      if (String(args.action ?? '') === 'limits') {
-        enforceHumanOnlyLimits({
-          queen: true,
-          repo,
-          tool: 'hive_ops',
-          actor,
-          sessionId,
-          roleLimits: args.args?.roleLimits,
-          record: (event) => appendEvent(repo, event),
-        });
-      }
       const policy = loadOpsPolicy(repo);
       let plan;
       try {
@@ -933,16 +921,7 @@ export function apply(ctx, config = {}) {
         } else if (plan.action === 'resume') {
           result = supervisor.resume(repo);
         } else if (plan.action === 'limits') {
-          if (data.roleLimits !== null && typeof data.roleLimits === 'object') {
-            result = supervisor.setRoleLimits(repo, data.roleLimits, {
-              actor,
-              caller: 'hive_ops',
-              source: 'tool',
-              args: { action: 'limits', roleLimits: data.roleLimits },
-            });
-          } else {
-            result = supervisor.roleLimits(repo);
-          }
+          throw new Error('并发上限只能由人类设置；运行时并发请用 hive_supervisor_control action=concurrency');
         } else if (plan.action === 'health') {
           const status = supervisor.status();
           const entry = status.repos.find((item) => item.repo === repo) ?? null;
@@ -1084,20 +1063,20 @@ export function apply(ctx, config = {}) {
   registerTextTool({
     name: 'hive_supervisor_control',
     description:
-      'Control the resident Hive supervisor in one repository: action=status|pause|resume|queen-off|limits. '
+      'Control the resident Hive supervisor in one repository: action=status|pause|resume|queen-off|limits|concurrency. '
       + 'queen-off idempotently clears the registered queen Session; the repository becomes unmanaged and stops delivering checkpoints/anomalies until it is registered again. '
-      + 'pause/resume throttle dispatch for that repository; limits sets persisted per-role worker caps '
-      + '({ role: n }, 0 pauses the role) in <repo>/.hive/limits.json. Only explicitly passed roles are written; omitted roles keep their persisted values and defaults are never filled in. Concurrency limits are human-only: a queen Session limits call is rejected (并发上限只能由人类设置); panel/host callers remain allowed. Every write appends limits_changed { actor, caller, before, after, requested }. The queen uses these instead of editing the board.',
+      + 'pause/resume throttle dispatch for that repository; limits sets persistent per-role caps (human/panel only) '
+      + '({ role: n }, 0 pauses the role) in <repo>/.hive/limits.json. Only explicitly passed roles are written; omitted roles keep their persisted values and defaults are never filled in. A queen Session sets runtime concurrency (1..cap, memory-only, no persistence) with action=concurrency; a queen limits/cap change is rejected. Panel/human limits write the persistent cap; a cap change resets that role runtime to the new cap. Status exposes cap/runtime/effective/difference. Every change appends limits_changed or concurrency_changed.',
     parameters: {
       repo: repoParameter,
-      action: { type: 'string', enum: ['status', 'pause', 'resume', 'queen-off', 'limits'], description: 'status | pause | resume | queen-off | limits.' },
+      action: { type: 'string', enum: ['status', 'pause', 'resume', 'queen-off', 'limits', 'concurrency'], description: 'status | pause | resume | queen-off | limits | concurrency.' },
       reason: { type: 'string', description: 'pause: why dispatch is throttled.' },
       roleLimits: {
         type: 'object',
         // The host schema compiler only accepts a boolean here; values are
         // validated as integers in execute().
         additionalProperties: true,
-        description: 'limits: role -> integer 0..999 (0 pauses the role).',
+        description: 'limits: cap role -> integer 0..999 (panel/human); concurrency: runtime role -> integer 1..cap (queen).',
       },
     },
     execute: async (args = {}, exec = {}) => {
@@ -1106,21 +1085,12 @@ export function apply(ctx, config = {}) {
       const repo = repoOf(args);
       const key = normalizeRepoKey(repo);
       if (!supervisor.hasRepo(key)) throw new Error('unknown repository ' + JSON.stringify(key));
-      if (action === 'limits') {
-        enforceHumanOnlyLimits({
-          queen: isQueenExec(exec),
-          repo,
-          tool: 'hive_supervisor_control',
-          actor: actorFor(exec),
-          sessionId: exec?.agent?.session?.id,
-          roleLimits: args.roleLimits,
-          record: (event) => appendEvent(repo, event),
-        });
-      }
+
       if (action === 'pause') return jsonText({ ok: true, repo: supervisor.pause(key, args.reason ?? 'paused by the queen', { by: 'queen' }) });
       if (action === 'resume') return jsonText({ ok: true, repo: supervisor.resume(key) });
       if (action === 'queen-off') return jsonText({ ok: true, ...supervisor.queenOff(key) });
       if (action === 'limits') {
+        if (isQueenExec(exec)) throw new Error('并发上限只能由人类设置');
         const roleLimits = args.roleLimits;
         if (roleLimits === null || typeof roleLimits !== 'object' || Array.isArray(roleLimits)) {
           throw new Error('hive_supervisor_control limits needs roleLimits { role: n }');
@@ -1132,7 +1102,20 @@ export function apply(ctx, config = {}) {
           args: { roleLimits },
         }) });
       }
-      throw new Error('hive_supervisor_control action must be status, pause, resume, queen-off or limits');
+      if (action === 'concurrency') {
+        if (!isQueenExec(exec)) throw new Error('hive_supervisor_control concurrency 仅女王可用');
+        const roleLimits = args.roleLimits;
+        if (roleLimits === null || typeof roleLimits !== 'object' || Array.isArray(roleLimits)) {
+          throw new Error('hive_supervisor_control concurrency needs roleLimits { role: n } with 1 <= n <= cap');
+        }
+        return jsonText({ ok: true, repo: supervisor.setRuntimeLimits(key, roleLimits, {
+          actor: 'queen',
+          caller: 'hive_supervisor_control',
+          reason: typeof args.reason === 'string' ? args.reason : '',
+          args: { roleLimits },
+        }) });
+      }
+      throw new Error('hive_supervisor_control action must be status, pause, resume, queen-off, limits or concurrency');
     },
   });
 
