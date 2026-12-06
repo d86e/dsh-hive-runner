@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.39] - 2026-12-06
+
+### Changed
+
+- Checkpoint evaluation copy now asks the queen for a product-level review in
+  addition to goal completion: real usability of completed work, functional
+  conflicts/over-design, architecture consistency, and missing necessary tasks.
+  It must propose the next executable improvement batch even when no ready task
+  exists. Mechanism and delivery thresholds are unchanged.
+
+### Tests
+
+- checkpoint instruction carries the product-review and no-ready-batch wording;
+  352 tests pass.
+
 ## [1.0.38] - 2026-12-06
 
 ### Fixed
@@ -1129,11 +1144,3 @@ without editing code or claiming cards.
   reloaded on change.
 - Per-repository pause/resume, exponential backoff when idle or failing, and auto-pause
   after three consecutive round exceptions (manual resume required).
-- Repository discovery for initialised Hive repositories (`refs/hive/v1`) under
-  configured roots, bounded by depth.
-- Model-facing tools: `hive_run_round`, `hive_tasks_ready`, `hive_board` and
-  `hive_supervisor_status`; plus a same-origin status/control route used by the panel.
-- 89 tests (`node --test`) with a pure shim: no DSH process, no real timers and no real
-  CLI, including an architecture guard that the plugin never spawns child processes.
-
-### Changed

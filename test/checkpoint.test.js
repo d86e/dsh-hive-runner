@@ -286,3 +286,14 @@ test('checkpoint state is persisted so a restart does not re-send the same check
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('checkpoint instruction asks for a product-level review even without ready tasks', () => {
+  assert.match(CHECKPOINT_INSTRUCTION, /目标是否达成/);
+  assert.match(CHECKPOINT_INSTRUCTION, /真正可用/);
+  assert.match(CHECKPOINT_INSTRUCTION, /功能冲突/);
+  assert.match(CHECKPOINT_INSTRUCTION, /过度设计/);
+  assert.match(CHECKPOINT_INSTRUCTION, /架构是否一致/);
+  assert.match(CHECKPOINT_INSTRUCTION, /必要任务/);
+  assert.match(CHECKPOINT_INSTRUCTION, /没有 ready 任务/);
+  assert.match(CHECKPOINT_INSTRUCTION, /下一批可执行的改进任务/);
+});
