@@ -22,6 +22,10 @@ iterations of the plugin before this repository was published.
 - checkpoint instruction carries the product-review and no-ready-batch wording;
   352 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.39` on 2026-12-06.
+
 ## [1.0.38] - 2026-12-06
 
 ### Fixed
