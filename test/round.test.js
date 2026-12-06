@@ -959,7 +959,7 @@ test('a card exceeding cardTimeoutMs is aborted, failed, released and recorded',
     const result = await runner.runCard({ repo, card: scoped, parent: { id: 'parent-1' } });
 
     assert.equal(result.state, 'failed');
-    assert.match(result.reason, /card timeout after 20ms/);
+    assert.match(result.reason, /task timeout after 20ms/);
     assert.ok(calls.some(([name, id]) => name === 'fail' && id === 'c1'));
     assert.ok(calls.some(([name]) => name === 'release'));
     assert.equal(runner.activeRuns(repo).length, 0);
@@ -1091,7 +1091,7 @@ test('a card timeout emits a card-timeout anomaly for the queen', async () => {
     assert.equal(timeout.cardId, 'c1');
     assert.equal(timeout.role, 'coder');
     assert.equal(timeout.repo, repo);
-    assert.match(timeout.detail, /card timeout after 20ms/);
+    assert.match(timeout.detail, /task timeout after 20ms/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -1160,7 +1160,7 @@ test('a failing anomaly sink never fails the card', async () => {
     });
     const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
     assert.equal(result.state, 'failed', 'the card verdict is unchanged');
-    assert.match(result.reason, /card timeout/);
+    assert.match(result.reason, /task timeout/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

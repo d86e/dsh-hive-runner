@@ -427,7 +427,7 @@ The concurrency dialog shows, per role, the configured limit, how many agents ar
 right now and how many tasks are waiting for a slot. For a running task the panel exposes
 the agent Session (so you can open that conversation), the start time and a heartbeat
 warning when the agent has produced no commit/output for a while; stuck tasks are aborted
-and failed at `cardTimeoutMs` (default 15 minutes).
+and failed at `cardTimeoutMs` (default 30 minutes).
 
 ## How many agents should I set?
 
@@ -456,7 +456,7 @@ accepted as plugin `config`. User-facing keys:
 | `discoverRoots` | `[]` | Roots to scan when auto-discovering; empty = parents of `repos` |
 | `intervalMs` / `idleBackoffMs` | `30000` / `120000` | How often to look for work / how long to wait when a repository is empty |
 | `maxConcurrentRepos` | `2` | How many repositories may work at the same time |
-| `cardTimeoutMs` | `900000` | Hard limit per task: abort the agent and fail the task at the deadline |
+| `cardTimeoutMs` | `1800000` | Hard limit per task: abort the agent and fail the task at the deadline |
 | `heartbeatWarnMs` / `heartbeatIntervalMs` | `300000` / `30000` | Mark a running agent as heartbeat-warn after this long without output / how often to check |
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | Initial/fallback per-role agent limits |
 | `defaultRoleConcurrency` | `5` | Fallback for roles not listed in `roleConcurrency` |

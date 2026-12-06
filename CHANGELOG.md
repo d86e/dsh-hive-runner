@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.36] - 2026-12-06
+
+### Changed
+
+- Worker timeout default is now 30 minutes (`1800000ms`, `DEFAULT_CARD_TIMEOUT_MS`);
+  explicit `cardTimeoutMs` configuration still overrides it.
+- Timeout failure/log text now says `task timeout after …ms` instead of
+  `card timeout after …ms` (the `card-timeout` anomaly identifier is retained).
+
+### Tests
+
+- default 1800000ms, explicit override, task-based timeout message; 347 tests pass.
+
 ## [1.0.35] - 2026-12-06
 
 ### Fixed

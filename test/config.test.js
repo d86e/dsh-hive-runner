@@ -35,7 +35,7 @@ test('defaults match the documented supervisor configuration', () => {
   assert.deepEqual(config.repoRoleConcurrency, {});
   assert.equal(config.capacityRetryMs, 2_000);
   assert.equal(config.capacityRetryMs, DEFAULT_CAPACITY_RETRY_MS);
-  assert.equal(config.cardTimeoutMs, 15 * 60_000);
+  assert.equal(config.cardTimeoutMs, 30 * 60_000);
   assert.equal(config.cardTimeoutMs, DEFAULT_CARD_TIMEOUT_MS);
   assert.equal(config.heartbeatWarnMs, 5 * 60_000);
   assert.equal(config.heartbeatWarnMs, DEFAULT_HEARTBEAT_WARN_MS);
@@ -159,4 +159,8 @@ test('normalizeRepoKey resolves and normalizes keys', () => {
   assert.equal(normalizeRepoKey('/a/b/../c'), path.normalize('/a/b/../c'));
   assert.equal(normalizeRepoKey('relative'), path.resolve('relative'));
   assert.throws(() => normalizeRepoKey(''), /non-empty/);
+});
+
+test('cardTimeoutMs can be overridden explicitly', () => {
+  assert.equal(resolveConfig({ cardTimeoutMs: 1_234_567 }).cardTimeoutMs, 1_234_567);
 });

@@ -370,7 +370,7 @@ Per task:
    write failures are ignored by the round and never change the task verdict. While the
    agent runs, the record also carries `heartbeat` (`ok`/`warn`) and
    `lastOutputAt`, advanced when the repository HEAD moves.
-7. Every task has a hard wall-clock limit `cardTimeoutMs` (default 15 min). At the
+7. Every task has a hard wall-clock limit `cardTimeoutMs` (default 30 min). At the
    deadline the agent signal is aborted, the task is recorded failed with a timeout
    reason, and the scope announcements are released. The claim TTL never aborts a
    running task. A running agent whose HEAD has not moved for `heartbeatWarnMs`

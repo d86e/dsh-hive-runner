@@ -162,7 +162,7 @@ Response:
   `.hive/runs/<cardId>.json` record as soon as the activation is accepted.
 - `state` — `idle` | `running` | `backoff` | `paused`.
 
-Every task has a hard `cardTimeoutMs` deadline (default 15 min); when it expires
+Every task has a hard `cardTimeoutMs` deadline (default 30 min); when it expires
 the agent is aborted, the task is recorded failed and its announcements are released.
 The claim TTL is observability only (`claimDeadline` in status) and never aborts a
 running task. While an agent runs, the repository HEAD is polled as the output signal;

@@ -59,7 +59,7 @@ test('the feed keeps at most max entries, dropping the oldest', () => {
 
 test('renderDigest is bounded, carries counts and ends with the queen boundary', () => {
   const feed = createAnomalyFeed({ now: () => 0 });
-  feed.push({ kind: 'card-timeout', repo: '/repo', cardId: 'auth-1', role: 'coder', detail: 'card timeout after 900000ms' });
+  feed.push({ kind: 'card-timeout', repo: '/repo', cardId: 'auth-1', role: 'coder', detail: 'task timeout after 1800000ms' });
   feed.push({ kind: 'heartbeat-warn', repo: '/repo', cardId: 'auth-2', role: 'tester', detail: 'no commit observed' });
   feed.push({ kind: 'heartbeat-warn', repo: '/repo', cardId: 'auth-2', role: 'tester', detail: 'no commit observed' });
   const digest = renderDigest(feed.pending());
