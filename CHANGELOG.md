@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.38] - 2026-12-06
+
+### Fixed
+
+- Concurrency limits are mechanically human-only: a queen Session calling
+  `hive_supervisor_control action=limits` or `hive_ops action=limits` is rejected
+  with `并发上限只能由人类设置` and a durable `limits_denied` event. Panel/host
+  (`actor=panel`) callers remain allowed.
+
+### Tests
+
+- queen limits denied + audit event, panel limits allowed; 351 tests pass.
+
 ## [1.0.37] - 2026-12-06
 
 ### Changed
@@ -1120,11 +1133,3 @@ without editing code or claiming cards.
   CLI, including an architecture guard that the plugin never spawns child processes.
 
 ### Changed
-
-- Card rounds run as DSH subagents through the harness instead of child processes.
-- Role limits are read from the panel's persisted file first, then plugin config, then
-  the per-role defaults.
-
-### Published
-
-- npm: `dsh-hive-runner@0.6.0` on 2026-12-04.

@@ -6,6 +6,8 @@ import path from 'node:path';
 
 import {
   createQueenBoundaryGuard,
+  enforceHumanOnlyLimits,
+  HUMAN_ONLY_LIMITS_MESSAGE,
   QUEEN_BOUNDARY_ERROR,
   recordQueenBoundaryViolation,
   QUEEN_BOUNDARY_MESSAGE,
@@ -384,4 +386,45 @@ test('run_code is allowed for the queen but its nested write/bash dispatches are
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('queen limits changes are mechanically denied with an audit event', () => {
+  const recorded = [];
+  assert.equal(HUMAN_ONLY_LIMITS_MESSAGE, '并发上限只能由人类设置');
+  assert.throws(
+    () => enforceHumanOnlyLimits({
+      queen: true,
+      repo: '/repo',
+      tool: 'hive_supervisor_control',
+      actor: 'queen',
+      sessionId: 'sess-queen',
+      roleLimits: { coder: 2 },
+      record: (event) => recorded.push(event),
+    }),
+    (error) => {
+      assert.equal(error.message, '并发上限只能由人类设置');
+      assert.equal(error.code, 'HUMAN_ONLY_LIMITS');
+      return true;
+    },
+  );
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].kind, 'limits_denied');
+  assert.equal(recorded[0].tool, 'hive_supervisor_control');
+  assert.equal(recorded[0].actor, 'queen');
+  assert.equal(recorded[0].message, '并发上限只能由人类设置');
+  assert.deepEqual(recorded[0].roleLimits, { coder: 2 });
+});
+
+test('panel limits changes are still allowed', () => {
+  const recorded = [];
+  const result = enforceHumanOnlyLimits({
+    queen: false,
+    repo: '/repo',
+    tool: 'hive_supervisor_control',
+    actor: 'panel',
+    roleLimits: { coder: 20 },
+    record: (event) => recorded.push(event),
+  });
+  assert.equal(result, false);
+  assert.deepEqual(recorded, []);
 });

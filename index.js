@@ -30,6 +30,7 @@ import { normalizeRepoKey, resolveConfig } from './lib/config.js';
 import { discoverRepos } from './lib/discover.js';
 import {
   appendArchReview,
+  appendEvent,
   appendEscalation,
   appendIntervention,
   appendQueenBoundaryViolation,
@@ -53,6 +54,7 @@ import { createPatrol } from './lib/patrol.js';
 import { drainQueue } from './lib/queue.js';
 import {
   createQueenBoundaryGuard,
+  enforceHumanOnlyLimits,
   hasQueenRole,
   isQueenSuppressed,
   recordQueenBoundaryViolation as recordQueenBoundaryAttempt,
@@ -220,6 +222,23 @@ export function apply(ctx, config = {}) {
    * @param {object} [exec]
    * @returns {string}
    */
+  /** Whether a tool call comes from the registered/initialized queen Session. */
+  function isQueenExec(exec) {
+    const session = exec?.agent?.session;
+    const sessionId = session?.id;
+    try {
+      if (typeof sessionId === 'string' && sessionId !== '' && supervisor.isQueenSession(sessionId)) return true;
+    } catch {
+      // Fall through to cwd-role detection.
+    }
+    try {
+      const cwd = resolveQueenBoundaryCwd(exec?.agent, session);
+      return typeof cwd === 'string' && cwd !== '' && hasQueenRole(cwd);
+    } catch {
+      return false;
+    }
+  }
+
   function actorFor(exec) {
     const session = exec?.agent?.session;
     const sessionId = session?.id;
@@ -832,7 +851,8 @@ export function apply(ctx, config = {}) {
       'Queen-only operational actions inside one repository. action=status|pause|resume|limits|run-round|health|'
       + 'diagnose|test|typecheck|build|services. Only diagnose runs a command, restricted to git status/log/diff/show, ls, '
       + 'curl 127.0.0.1 and lsof (plus <repo>/.hive/ops.yaml extensions); test/typecheck/build run the fixed pnpm script. '
-      + 'Source-changing commands and long-running dev/serve/watch are rejected. Shell actions use a 120s timeout and '
+      + 'Source-changing commands and long-running dev/serve/watch are rejected. limits is human-only: a queen Session '
+      + 'limits call is rejected (并发上限只能由人类设置). Shell actions use a 120s timeout and '
       + '64 KiB output cap. Every action/denial appends a hive_ops event.',
     parameters: {
       repo: repoParameter,
@@ -853,6 +873,17 @@ export function apply(ctx, config = {}) {
       if (!queen) throw new Error('hive_ops 仅女王可用');
       const actor = actorFor(exec);
       const repo = repoOf(args);
+      if (String(args.action ?? '') === 'limits') {
+        enforceHumanOnlyLimits({
+          queen: true,
+          repo,
+          tool: 'hive_ops',
+          actor,
+          sessionId,
+          roleLimits: args.args?.roleLimits,
+          record: (event) => appendEvent(repo, event),
+        });
+      }
       const policy = loadOpsPolicy(repo);
       let plan;
       try {
@@ -1056,7 +1087,7 @@ export function apply(ctx, config = {}) {
       'Control the resident Hive supervisor in one repository: action=status|pause|resume|queen-off|limits. '
       + 'queen-off idempotently clears the registered queen Session; the repository becomes unmanaged and stops delivering checkpoints/anomalies until it is registered again. '
       + 'pause/resume throttle dispatch for that repository; limits sets persisted per-role worker caps '
-      + '({ role: n }, 0 pauses the role) in <repo>/.hive/limits.json. Only explicitly passed roles are written; omitted roles keep their persisted values and defaults are never filled in. Every write appends limits_changed { actor, caller, before, after, requested }. The queen uses these instead of editing the board.',
+      + '({ role: n }, 0 pauses the role) in <repo>/.hive/limits.json. Only explicitly passed roles are written; omitted roles keep their persisted values and defaults are never filled in. Concurrency limits are human-only: a queen Session limits call is rejected (并发上限只能由人类设置); panel/host callers remain allowed. Every write appends limits_changed { actor, caller, before, after, requested }. The queen uses these instead of editing the board.',
     parameters: {
       repo: repoParameter,
       action: { type: 'string', enum: ['status', 'pause', 'resume', 'queen-off', 'limits'], description: 'status | pause | resume | queen-off | limits.' },
@@ -1069,12 +1100,23 @@ export function apply(ctx, config = {}) {
         description: 'limits: role -> integer 0..999 (0 pauses the role).',
       },
     },
-    execute: async (args = {}) => {
+    execute: async (args = {}, exec = {}) => {
       const action = String(args.action ?? '');
       if (action === 'status') return jsonText(supervisor.status());
       const repo = repoOf(args);
       const key = normalizeRepoKey(repo);
       if (!supervisor.hasRepo(key)) throw new Error('unknown repository ' + JSON.stringify(key));
+      if (action === 'limits') {
+        enforceHumanOnlyLimits({
+          queen: isQueenExec(exec),
+          repo,
+          tool: 'hive_supervisor_control',
+          actor: actorFor(exec),
+          sessionId: exec?.agent?.session?.id,
+          roleLimits: args.roleLimits,
+          record: (event) => appendEvent(repo, event),
+        });
+      }
       if (action === 'pause') return jsonText({ ok: true, repo: supervisor.pause(key, args.reason ?? 'paused by the queen', { by: 'queen' }) });
       if (action === 'resume') return jsonText({ ok: true, repo: supervisor.resume(key) });
       if (action === 'queen-off') return jsonText({ ok: true, ...supervisor.queenOff(key) });
@@ -1084,7 +1126,7 @@ export function apply(ctx, config = {}) {
           throw new Error('hive_supervisor_control limits needs roleLimits { role: n }');
         }
         return jsonText({ ok: true, repo: supervisor.setRoleLimits(key, roleLimits, {
-          actor: 'queen',
+          actor: actorFor(exec),
           caller: 'hive_supervisor_control',
           source: 'tool',
           args: { roleLimits },
