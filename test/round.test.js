@@ -1643,3 +1643,68 @@ test('a valid non-expired claim from a live worker is not stolen just because ac
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+function writePreviousRun(repo, id, overrides = {}) {
+  const runDir = path.join(repo, '.hive', 'runs');
+  fs.mkdirSync(runDir, { recursive: true });
+  fs.writeFileSync(path.join(runDir, id + '.json'), JSON.stringify({
+    cardId: id,
+    status: 'failed',
+    endedAt: '2026-12-06T10:00:00.000Z',
+    reason: 'acceptance failed: npm test returned 1',
+    output: 'implemented the parser\nremaining: wire the CLI\n',
+    commit: 'abcdef1234567890abcdef1234567890abcdef12',
+    ...overrides,
+  }, null, 2));
+}
+
+test('a retry prompt carries the previous attempt and continuation instructions', async () => {
+  const repo = tempRunRepo();
+  try {
+    writePreviousRun(repo, 'c1');
+    const shown = {
+      ...card('c1'),
+      attempt: 2,
+      reason: 'continue the unfinished CLI wiring',
+      scope: ['src/parser.ts'],
+      acceptance: 'npm test',
+    };
+    const { commands } = makeCommands({ shown, heads: [BEFORE, AFTER] });
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: shown, parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    const prompt = starts[0].prompt[0].text;
+    assert.match(prompt, /## Previous attempt \(retry — continue, do not restart\)/);
+    assert.match(prompt, /Task attempt: 2/);
+    assert.match(prompt, /Last run status: failed/);
+    assert.match(prompt, /acceptance failed: npm test returned 1/);
+    assert.match(prompt, /implemented the parser/);
+    assert.match(prompt, /remaining: wire the CLI/);
+    assert.match(prompt, /abcdef123456/);
+    assert.match(prompt, /## Continuation instructions \(mandatory\)/);
+    assert.match(prompt, /First inspect the repository current state/);
+    assert.match(prompt, /Do not redo work/);
+    assert.match(prompt, /Continue from the first unfinished part/);
+    assert.match(prompt, /Do not reset, widen or replace the scope or acceptance/);
+    assert.match(prompt, /## Scope \(edit only these paths\)[\s\S]*- src\/parser\.ts/);
+    assert.match(prompt, /## Acceptance \(the runner will run this\)[\s\S]*npm test/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a first dispatch prompt has no previous-attempt section', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands({ shown: card('c1'), heads: [BEFORE, AFTER] });
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.doesNotMatch(starts[0].prompt[0].text, /## Previous attempt/);
+    assert.doesNotMatch(starts[0].prompt[0].text, /## Continuation instructions/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

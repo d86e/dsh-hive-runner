@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.37] - 2026-12-06
+
+### Changed
+
+- A retried task (`attempt > 1` or a reopen/retry reason) now receives the
+  previous run context in its worker prompt: last status, end/failure reason,
+  truncated output tail, short commit (run record or current HEAD), and explicit
+  instructions to inspect the repository, keep completed work, continue from the
+  first unfinished part, and never reset scope/acceptance.
+
+### Tests
+
+- retry prompt contains previous status/reason/output/commit plus continuation
+  instructions; first dispatch contains no previous-attempt section; 349 tests pass.
+
 ## [1.0.36] - 2026-12-06
 
 ### Changed
