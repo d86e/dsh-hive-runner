@@ -20,6 +20,10 @@ iterations of the plugin before this repository was published.
 
 - default 1800000ms, explicit override, task-based timeout message; 347 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.36` on 2026-12-06.
+
 ## [1.0.35] - 2026-12-06
 
 ### Fixed
