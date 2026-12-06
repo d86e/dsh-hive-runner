@@ -20,6 +20,10 @@ iterations of the plugin before this repository was published.
 
 - queen limits denied + audit event, panel limits allowed; 351 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.38` on 2026-12-06.
+
 ## [1.0.37] - 2026-12-06
 
 ### Changed
