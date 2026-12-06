@@ -22,6 +22,10 @@ iterations of the plugin before this repository was published.
 - retry prompt contains previous status/reason/output/commit plus continuation
   instructions; first dispatch contains no previous-attempt section; 349 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.37` on 2026-12-06.
+
 ## [1.0.36] - 2026-12-06
 
 ### Changed
