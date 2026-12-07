@@ -72,6 +72,26 @@ iterations of the plugin before this repository was published.
 
 - npm: `dsh-hive-runner@2.0.0` on 2026-12-07.
 
+## [1.0.44] - 2026-12-07
+
+### Added
+
+- Read-only cross-repo subscriptions via `<repo>/.hive/watch.json`. Patrol reads
+  each target ref's matching blob SHAs and `refs/hive/v1/gate`; on a change with
+  a green gate it appends `cross_repo_change` locally and, when createTasks, adds
+  an adapter coder task titled `适配 <repo> 契约变更：<path>`.
+- Baseline reads do not trigger; non-green targets stay silent until green;
+  `(repo,path,newSha)` is deduplicated; unreachable targets back off; the target
+  repository is never written. Status exposes `watches`.
+- Injected lesson ids are stored on the run record and hidden prompt metadata;
+  done/failed calls `hive lesson record` with pass/fail (best effort, failures
+  never change the task result; no lessons skips the command).
+
+### Tests
+
+- watch baseline/change+green/non-green/dedupe/backoff/createTasks=false and
+  lesson pass/fail/no-lesson/command-failure; 376 tests pass.
+
 ## [1.0.43] - 2026-12-07
 
 ### Fixed
@@ -1154,85 +1174,3 @@ without editing code or claiming cards.
   failure branch. The hard `cardTimeoutMs` remains; the claim deadline stays as status
   observability only.
 - The `hive/no-hive-agent-env` deferrable error and the hook-warning detection it fed
-  (hive-consensus 1.5.0 emits no such warnings).
-
-### Tests
-
-- 124 `node:test` scenarios: announcement overlaps never block a card and are
-  logged/recorded, guard CLI problems only warn, per-card `HIVE_INSTANCE` injection,
-  lesson reads for every scope path and the repository root, run records with
-  `overlaps`/`lessons`, and the unchanged freeze-mode skip.
-
-## [0.6.5] - 2026-12-04
-
-### Fixed
-
-- Every card now has a hard wall-clock timeout (`cardTimeoutMs`, default 15 min).
-  At the deadline the worker is aborted, the card is recorded failed, and its
-  leases are released, so a stuck worker can no longer stay "running" forever.
-- While a card is in flight its claim lease is checked every `leaseCheckMs`
-  (default 1 s); an expired claim immediately aborts the worker, fails the card
-  and releases the leases.
-- The running last-run record is refreshed as soon as the worker activation is
-  accepted: it carries `sessionId`/`agentName` while the card is still in progress,
-  not only after the terminal write. Panels can therefore open the worker chat for a
-  card that is currently running instead of waiting for done/failed.
-- Status exposes the live `workers` of each repository with `cardId`, `sessionId`,
-  `agentName`, `startedAt`, `lastOutputAt`, `heartbeat`, `claimDeadline` and
-  `timeoutAt`, so the panel can jump to the worker session and show a stuck card.
-- Heartbeat: while a worker runs, the repository HEAD is used as the observable
-  output signal. No movement for `heartbeatWarnMs` (default 5 min) marks the
-  worker `heartbeat: "warn"` in status and the last-run record and logs a warning.
-
-### Added
-
-- Config keys `cardTimeoutMs`, `heartbeatWarnMs`, `heartbeatIntervalMs` and
-  `leaseCheckMs` (all defaulted; see `cordis.patch.yml`).
-
-### Changed
-
-- Default claim TTL raised from `5m` to `20m` so the new 15-minute card timeout fits
-  inside a claim; set `ttl` ≥ `cardTimeoutMs` if you override either.
-
-## [0.6.4] - 2026-12-04
-
-### Added
-
-- A card's last-run record now carries the worker activation's `sessionId` (the
-  child Session id) and `agentName` (its model-facing name), so Hive UIs can
-  open that worker's chat like one click in the header's subagent list.
-- Both keys are omitted when the attempt never started a worker (a guard denial,
-  a missing merge-on-commit hook, or an activation that threw); success and
-  failure records keep them. Records without an activation stay byte-identical
-  to the previous shape.
-
-### Published
-
-- npm: `dsh-hive-runner@0.6.4` on 2026-12-04.
-
-## [0.6.3] - 2026-12-04
-
-### Added
-
-- Every card attempt now leaves a last-run record at
-  `<repo>/.hive/runs/<cardId>.json` (`cardId`, `agent`, `startedAt`,
-  `endedAt`, `status: running|done|failed`, optional `exitCode`/`commit`, and
-  the worker `output`). The record is written as `running` when the attempt
-  starts and overwritten with the terminal state for done, failed, guard-denied
-  and exceptional endings; only the most recent attempt is kept.
-- `output` stores the smaller of the worker's last 200 lines and its last
-  32 KiB of UTF-8, so a chatty worker cannot grow the file without bound.
-- Run records are observability only: an unwritable repository never fails a
-  card (the write error is swallowed).
-
-### Fixed
-
-- A failed verification with no worker text now keeps the verdict as the run
-  record's output instead of storing a blank line.
-
-## [0.6.2] - 2026-12-04
-
-### Fixed
-
-- Every Hive/git command now runs with an explicit `HIVE_AGENT=<claim identity>`
-  environment entry (including git commit), so the merge-on-commit pre-commit

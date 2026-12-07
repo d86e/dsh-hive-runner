@@ -61,6 +61,7 @@ import {
 import { createQueenHiveScopeEnforcer } from './lib/queen-scope.js';
 import { loadOpsPolicy, OPS_ACTIONS, opsDeniedEvent, planOpsAction, runOpsCommand } from './lib/ops.js';
 import { stablePage } from './lib/pagination.js';
+import { createWatchController, readTargetSnapshot } from './lib/watch.js';
 import { createShellRunner } from './lib/shell.js';
 import { auditServices, probePort, serviceStatus } from './lib/services.js';
 import { createRoundRunner } from './lib/round.js';
@@ -336,6 +337,8 @@ export function apply(ctx, config = {}) {
     log,
   });
 
+  /** Cross-repo read-only subscriptions (created after the supervisor). */
+  let watchController;
   const supervisor = new HiveSupervisor({
     repos: resolved.repos,
     paused: resolved.paused,
@@ -360,6 +363,7 @@ export function apply(ctx, config = {}) {
     runCard: runner.runCard,
     preflight: runner.preflight,
     activeRuns: (repo) => runner.activeRuns(repo),
+    watches: (repo) => watchController?.status(repo) ?? [],
     // Distributed worker mode: each tick runs the configured `hive sync once`.
     syncOnce: (repo, options) => commands.syncOnce(repo, options),
     resolveQueenRepo: (sessionId) => {
@@ -394,6 +398,15 @@ export function apply(ctx, config = {}) {
     debug: resolved.debug,
   });
 
+  watchController = createWatchController({
+    listRepos: () => supervisor.status().repos.map((entry) => entry.repo),
+    readSnapshot: (targetRepo, ref, paths) => readTargetSnapshot(commands, targetRepo, ref, paths),
+    appendEvent: (repo, event) => appendEvent(repo, event),
+    addTask: (repo, task) => commands.add(repo, task, { agent: resolved.agent }),
+    backoffMs: 5 * 60_000,
+    log,
+  });
+
   patrol = createPatrol({
     supervisor,
     feed: anomalies,
@@ -405,6 +418,7 @@ export function apply(ctx, config = {}) {
     statePath: path.join(os.homedir(), '.dsh', 'hive-runner', 'supervision-state.json'),
     digestRateLimitMs: 10 * 60_000,
     // Every patrol also audits done cards for a missing architecture review.
+    watchTick: () => watchController.tick(),
     inspect: async () => {
       let repos = [];
       try {

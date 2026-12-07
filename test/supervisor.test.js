@@ -1460,3 +1460,14 @@ test('no leases means no peers', async () => {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('status exposes cross-repo watches from the controller', async () => {
+  const repo = tempRepo();
+  try {
+    const h = harness({ repo, watches: () => [{ name: 'backend', repo: '/x', ref: 'main', online: true }] });
+    const status = h.supervisor.status().repos.find((entry) => entry.repo === repo);
+    assert.deepEqual(status.watches, [{ name: 'backend', repo: '/x', ref: 'main', online: true }]);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

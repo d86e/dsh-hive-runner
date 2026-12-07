@@ -106,6 +106,11 @@ function makeCommands(overrides = {}) {
         if (typeof overrides.recall === 'function') return overrides.recall(repo, query, options);
         return overrides.lessons ?? [];
       },
+      async lessonRecord(repo, lessons, outcome, task, options) {
+        calls.push(['lessonRecord', repo, lessons, outcome, task, options]);
+        if (overrides.lessonRecordError !== undefined) throw overrides.lessonRecordError;
+        return { exitCode: 0 };
+      },
       async mode() {
         calls.push(['mode']);
         return { mode: 'free', reason: '' };
@@ -1786,6 +1791,83 @@ test('a duplicate merge-conflict follow-up is skipped and recorded as deduped', 
     const event = events.find((entry) => entry.kind === 'merge_conflict_created');
     assert.equal(event.created, false);
     assert.equal(event.followUpTask, 'fix-existing');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('done records the injected lesson ids with outcome pass', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands, calls } = makeCommands({
+      shown: card('c1'),
+      lessons: [{ id: 'lesson-1', text: 'Use the helper.' }, { id: 'lesson-2', text: 'Run focused tests.' }],
+    });
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    const record = readRun(repo, 'c1');
+    assert.deepEqual(record.lessons.ids, ['lesson-1', 'lesson-2']);
+    const prompt = starts[0].prompt[0].text;
+    assert.match(prompt, /<!-- hive-lesson-ids: lesson-1,lesson-2 -->/);
+    const call = calls.find(([name]) => name === 'lessonRecord');
+    assert.ok(call);
+    assert.deepEqual(call[2], ['lesson-1', 'lesson-2']);
+    assert.equal(call[3], 'pass');
+    assert.equal(call[4], 'c1');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('failed records injected lesson ids with outcome fail', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands, calls } = makeCommands({
+      shown: { ...card('c1'), acceptance: 'npm test' },
+      lessons: [{ id: 'lesson-1', text: 'Use the helper.' }],
+      acceptanceResult: { exitCode: 1, stdout: '', stderr: 'tests failed' },
+    });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'failed');
+    const call = calls.find(([name]) => name === 'lessonRecord');
+    assert.ok(call);
+    assert.equal(call[3], 'fail');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('no injected lessons skips lesson outcome recording', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands, calls } = makeCommands({ shown: card('c1'), lessons: [] });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.equal(calls.some(([name]) => name === 'lessonRecord'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('lesson outcome command failure never changes a done result', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands({
+      shown: card('c1'),
+      lessons: [{ id: 'lesson-1', text: 'Use the helper.' }],
+      lessonRecordError: new Error('lesson record unavailable'),
+    });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.equal(readRun(repo, 'c1').status, 'done');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
