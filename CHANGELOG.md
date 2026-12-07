@@ -20,6 +20,10 @@ iterations of the plugin before this repository was published.
 
 - Terminology unified on "task" in prompts, docs and status messages (worker
   contract wording and event payloads unchanged). No code or behavior change.
+### Published
+
+- npm: `dsh-hive-runner@2.3.1` on 2026-12-08.
+
 ## [2.3.0] - 2026-12-08
 
 ### Changed
