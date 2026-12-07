@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.0.4] - 2026-12-07
+
+### Documentation
+
+- Documented node mode (lease-derived peers, per-node token cost instead of a shared
+  budget) and the Merge-Conflict follow-up flow end to end.
+- Removed meta narration from the runner docs; no code or behavior change in this
+  release.
 ## [2.0.3] - 2026-12-07
 
 ### Added
