@@ -25,6 +25,10 @@ iterations of the plugin before this repository was published.
 - cross-repo entries excluded from digest/list/count/ack, same-repo delivery,
   repository-scoped feed filtering; 409 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@2.4.1` on 2026-12-08.
+
 ## [2.4.0] - 2026-12-08
 
 ### Changed
