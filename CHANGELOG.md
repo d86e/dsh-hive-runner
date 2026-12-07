@@ -7,6 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.1.0] - 2026-12-07
+
+### Added
+
+- Read-only cross-repo subscriptions via `<repo>/.hive/watch.json`. Patrol reads
+  each target ref's matching blob SHAs and `refs/hive/v1/gate`; on a change with
+  a green gate it appends `cross_repo_change` locally and, when createTasks, adds
+  an adapter coder task titled `适配 <repo> 契约变更：<path>`.
+- Baseline reads do not trigger; non-green targets stay silent until green;
+  `(repo,path,newSha)` is deduplicated; unreachable targets back off; the target
+  repository is never written. Status exposes `watches`.
+- Injected lesson ids are stored on the run record and hidden prompt metadata;
+  done/failed calls `hive lesson record` with pass/fail (best effort, failures
+  never change the task result; no lessons skips the command).
+
+### Tests
+
+- watch baseline/change+green/non-green/dedupe/backoff/createTasks=false and
+  lesson pass/fail/no-lesson/command-failure; 376 tests pass.
+
+
 ## [2.0.4] - 2026-12-07
 
 ### Documentation
@@ -71,26 +92,6 @@ iterations of the plugin before this repository was published.
 ### Published
 
 - npm: `dsh-hive-runner@2.0.0` on 2026-12-07.
-
-## [1.0.44] - 2026-12-07
-
-### Added
-
-- Read-only cross-repo subscriptions via `<repo>/.hive/watch.json`. Patrol reads
-  each target ref's matching blob SHAs and `refs/hive/v1/gate`; on a change with
-  a green gate it appends `cross_repo_change` locally and, when createTasks, adds
-  an adapter coder task titled `适配 <repo> 契约变更：<path>`.
-- Baseline reads do not trigger; non-green targets stay silent until green;
-  `(repo,path,newSha)` is deduplicated; unreachable targets back off; the target
-  repository is never written. Status exposes `watches`.
-- Injected lesson ids are stored on the run record and hidden prompt metadata;
-  done/failed calls `hive lesson record` with pass/fail (best effort, failures
-  never change the task result; no lessons skips the command).
-
-### Tests
-
-- watch baseline/change+green/non-green/dedupe/backoff/createTasks=false and
-  lesson pass/fail/no-lesson/command-failure; 376 tests pass.
 
 ## [1.0.43] - 2026-12-07
 
