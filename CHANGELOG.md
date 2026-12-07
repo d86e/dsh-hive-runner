@@ -14,6 +14,12 @@ iterations of the plugin before this repository was published.
 - README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task — `createTasks` defaults to `false`) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
 - README config table adds `lessonPromptLimit` (default `3`) and `workerEffort` (default `low`); a token-discipline bullet documents the 16 KB prompt cap, delta-only announcements, top-3 lessons, the capability-gated model/effort hints (the host model-selection switch and its authorized list are authoritative; switch off, unauthorized or unsupported → the worker inherits the parent, the run record records the gap, and the task never fails; subagents inherit the parent by default) and the DeepSeek effort mapping (`none`→`off`, `medium`→`high`). A new bullet documents the `hive_set_model` self-only queen tool (validated route/effort, next step, non-queen callers rejected). Activation hints are described as implemented: the child Session's actual model/effort is verified after dispatch, and a mismatch is recorded as a capability gap.
 
+## [2.3.1] - 2026-12-08
+
+### Documentation
+
+- Terminology unified on "task" in prompts, docs and status messages (worker
+  contract wording and event payloads unchanged). No code or behavior change.
 ## [2.3.0] - 2026-12-08
 
 ### Changed
