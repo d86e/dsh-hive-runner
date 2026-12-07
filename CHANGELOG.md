@@ -13,6 +13,21 @@ iterations of the plugin before this repository was published.
 
 - README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task — `createTasks` defaults to `false`) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
 
+## [2.1.2] - 2026-12-08
+
+### Changed
+
+- Worker prompt token budget: lesson injection is now scope-matched top-3 by
+  weight (`lessonPromptLimit`, default 3, configurable), announcements contain
+  only the delta since the previous run via a durable event cursor (the section
+  is omitted with no delta), and the overall prompt is byte-capped. Task
+  description and acceptance remain verbatim; no board/long event dump is added.
+
+### Tests
+
+- scope/weight top-k, configurable limit, first-run/no-delta omission, delta-only
+  announcements, bounded prompt; 381 tests pass.
+
 ## [2.1.1] - 2026-12-07
 
 ### Added
@@ -1166,10 +1181,3 @@ without editing code or claiming cards.
   rule, the `HIVE_AGENT`-on-every-command rule and the "lease enforcement skipped"
   warning are gone; the repository hook is owned by merge-on-commit and needs no
   environment variable for a commit.
-- Every per-card Hive command now runs with `HIVE_INSTANCE=<card id>` (claim, guard,
-  done, fail, release, renew), and the worker activation injects the same value, so
-  concurrent workers of one runner are distinct announcers and their overlaps surface
-  instead of being mistaken for the announcer itself.
-- Lessons are now a pair: before dispatch `hive recall` runs for every scope path plus
-  the repository root and the deduplicated matches lead the worker prompt
-  (`## Recalled experience (hive recall)`); after the work, workers write genuinely new

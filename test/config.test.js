@@ -164,3 +164,7 @@ test('normalizeRepoKey resolves and normalizes keys', () => {
 test('cardTimeoutMs can be overridden explicitly', () => {
   assert.equal(resolveConfig({ cardTimeoutMs: 1_234_567 }).cardTimeoutMs, 1_234_567);
 });
+test('lessonPromptLimit defaults to 3 and can be configured', () => {
+  assert.equal(resolveConfig({}).lessonPromptLimit, 3);
+  assert.equal(resolveConfig({ lessonPromptLimit: 1 }).lessonPromptLimit, 1);
+});

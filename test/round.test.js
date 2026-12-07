@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createRoundRunner, limitLessons, PROMPT_LIMITS, renderPrompt, RoundError } from '../lib/round.js';
+import { createRoundRunner, limitLessons, PROMPT_LIMITS, renderPrompt, RoundError, selectPromptLessons } from '../lib/round.js';
 
 /** Most tests stub the merge-on-commit pre-commit check; hook tests use the real one. */
 function makeRunner(options) {
@@ -1441,12 +1441,12 @@ test('a resumed claimed card runs without claiming again and gets the continue p
 });
 
 
-test('worker prompt bounds lessons to 5/2KiB and the task description to 4KiB', () => {
+test('worker prompt bounds lessons to 3/2KiB and the task description to 4KiB', () => {
   const lessons = Array.from({ length: 8 }, (_, index) => ({
     status: 'confirmed',
     text: 'lesson-' + String(index) + ' ' + 'x'.repeat(200),
   }));
-  assert.equal(limitLessons(lessons).length, 5);
+  assert.equal(limitLessons(lessons).length, PROMPT_LIMITS.lessons);
   const renderedLessons = limitLessons(lessons).reduce((bytes, lesson) => bytes + Buffer.byteLength('- [' + lesson.status + '] ' + lesson.text + '\n'), 0);
   assert.ok(renderedLessons <= PROMPT_LIMITS.lessonBytes, 'lesson bytes ' + renderedLessons);
   const prompt = renderPrompt({
@@ -1459,8 +1459,8 @@ test('worker prompt bounds lessons to 5/2KiB and the task description to 4KiB', 
     tasks: [{ id: 'other', title: 'whole tree must not leak' }],
     events: [{ detail: 'event detail must not leak' }],
   }, lessons);
-  assert.ok(Buffer.byteLength(prompt) < 12_000, 'prompt is bounded, got ' + Buffer.byteLength(prompt));
-  assert.equal((prompt.match(/lesson-/g) ?? []).length <= 5, true);
+  assert.ok(Buffer.byteLength(prompt) <= PROMPT_LIMITS.promptBytes, 'prompt is bounded, got ' + Buffer.byteLength(prompt));
+  assert.equal((prompt.match(/lesson-/g) ?? []).length <= PROMPT_LIMITS.lessons, true);
   assert.ok(prompt.includes('…'), 'the long goal is truncated with a marker');
   assert.equal(prompt.includes('whole tree must not leak'), false);
   assert.equal(prompt.includes('event detail must not leak'), false);
@@ -1885,6 +1885,44 @@ test('lesson outcome command failure never changes a done result', async () => {
     const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
     assert.equal(result.state, 'done');
     assert.equal(readRun(repo, 'c1').status, 'done');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('scope-matched lessons are top-k by weight', () => {
+  const lessons = [
+    { id: 'a', text: 'matched-low', scope: 'src/a.ts', weight: 1 },
+    { id: 'b', text: 'matched-high', scope: 'src/a.ts', weight: 9 },
+    { id: 'c', text: 'matched-mid', scope: 'src/a.ts', weight: 5 },
+    { id: 'd', text: 'other-scope', scope: 'src/z.ts', weight: 100 },
+    { id: 'e', text: 'root', scope: '.', weight: 2 },
+  ];
+  const selected = selectPromptLessons(lessons, ['src/a.ts'], 3);
+  assert.deepEqual(selected.map((lesson) => lesson.id), ['b', 'c', 'e']);
+});
+
+test('prompt announcements are only the delta since the previous run', async () => {
+  const repo = tempRunRepo();
+  try {
+    fs.mkdirSync(path.join(repo, '.hive'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.hive', 'events.jsonl'), JSON.stringify({ kind: 'old-announcement', task: 'c1' }) + '\n');
+    const { commands } = makeCommands({ shown: card('c1') });
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(starts[0].prompt[0].text.includes('New announcements'), false, 'first run has no previous cursor');
+    assert.equal(typeof readRun(repo, 'c1').eventCursor, 'string');
+
+    fs.appendFileSync(path.join(repo, '.hive', 'events.jsonl'), JSON.stringify({ kind: 'new-announcement', task: 'c1' }) + '\n');
+    await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    const second = starts[1].prompt[0].text;
+    assert.match(second, /New announcements since the previous run/);
+    assert.match(second, /new-announcement/);
+    assert.equal(second.includes('old-announcement'), false, 'only the delta is injected');
+
+    await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(starts[2].prompt[0].text.includes('New announcements'), false, 'no delta omits the section');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
