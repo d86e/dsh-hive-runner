@@ -15,6 +15,10 @@ iterations of the plugin before this repository was published.
   budget) and the Merge-Conflict follow-up flow end to end.
 - Removed meta narration from the runner docs; no code or behavior change in this
   release.
+### Published
+
+- npm: `dsh-hive-runner@2.0.4` on 2026-12-07.
+
 ## [2.0.3] - 2026-12-07
 
 ### Added
