@@ -79,7 +79,8 @@ the plugin never spawns processes outside the harness.
 green gate, `(repo, path, newSha)` is deduplicated, unreachable targets back off, and the
 watched repository is never written. A fired change appends a `cross_repo_change` event
 locally and, with `createTasks: true`, creates a coder task
-`适配 <repo> 契约变更：<path>`. The watch list and its gate state are exposed in status;
+`适配 <repo> 契约变更：<path>` (`createTasks` defaults to `false`: a subscription records
+the event without creating a task). The watch list and its gate state are exposed in status;
 format and behavior map live in
 [hive docs/OPERATIONS.md](https://github.com/d86e/hive/blob/main/docs/OPERATIONS.md).
 

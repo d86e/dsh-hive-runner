@@ -11,7 +11,7 @@ iterations of the plugin before this repository was published.
 
 ### Documentation
 
-- README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
+- README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task — `createTasks` defaults to `false`) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
 
 ## [2.1.1] - 2026-12-07
 

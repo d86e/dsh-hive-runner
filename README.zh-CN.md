@@ -41,7 +41,8 @@
 `createTasks`）。巡检读取被观察 ref 上这些路径的 blob SHA，以及目标仓库的
 `refs/hive/v1/gate`：第一次成功读取是基线；只有 gate 变绿后的变更才触发；`(repo, path, newSha)`
 去重；目标不可达时退避；被观察仓库永远不会被写入。触发时在本地追加 `cross_repo_change`
-事件，若 `createTasks: true` 再建一个标题为 `适配 <repo> 契约变更：<path>` 的 coder 任务。
+事件，若 `createTasks: true` 再建一个标题为 `适配 <repo> 契约变更：<path>` 的 coder 任务
+（`createTasks` 默认 `false`：订阅只记事件，不建任务）。
 状态里会暴露 watch 列表与 gate 状态；格式与行为见
 [hive docs/OPERATIONS.md](https://github.com/d86e/hive/blob/main/docs/OPERATIONS.md)。
 
