@@ -13,6 +13,22 @@ iterations of the plugin before this repository was published.
 
 - README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task — `createTasks` defaults to `false`) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
 
+## [2.1.3] - 2026-12-08
+
+### Added
+
+- Worker effort policy: unset task effort defaults to low (`workerEffort`
+  configurable); only explicit high/max raises it, and none may lower it. An
+  unsupported provider level downgrades to the nearest supported level, logged
+  once and never blocking. The resolved effort is recorded on the run record;
+  activation wiring is intentionally deferred until the exec-research contract
+  is aligned.
+
+### Tests
+
+- default/configured low, explicit high/max/none, unsupported downgrade logged
+  once, run-record effort, no activation parameter yet; 386 tests pass.
+
 ## [2.1.2] - 2026-12-08
 
 ### Changed
@@ -1177,11 +1193,3 @@ without editing code or claiming cards.
   logged (`card <id> in <repo> overlaps: ...`), kept on the last-run record and
   treated as information: the worker keeps working and merge-on-commit three-way
   merges the concurrent edits at commit time (unresolved conflicts stay as markers).
-- Worker prompt rewritten for announcements: announce every scope entry (including
-  `resource:` keys) with `hive guard --task <card id>` before starting — the task id
-  ties the worker's own announcement to the card, so a retry or a re-announcement never
-  reports itself as an overlap — treat overlaps as information
-  only, and keep the release/lesson/commit/finish rules. The old "guard exits 2" stop
-  rule, the `HIVE_AGENT`-on-every-command rule and the "lease enforcement skipped"
-  warning are gone; the repository hook is owned by merge-on-commit and needs no
-  environment variable for a commit.

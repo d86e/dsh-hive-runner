@@ -168,3 +168,7 @@ test('lessonPromptLimit defaults to 3 and can be configured', () => {
   assert.equal(resolveConfig({}).lessonPromptLimit, 3);
   assert.equal(resolveConfig({ lessonPromptLimit: 1 }).lessonPromptLimit, 1);
 });
+test('workerEffort defaults to low and can be configured', () => {
+  assert.equal(resolveConfig({}).workerEffort, 'low');
+  assert.equal(resolveConfig({ workerEffort: 'medium' }).workerEffort, 'medium');
+});

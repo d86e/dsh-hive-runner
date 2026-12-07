@@ -1927,3 +1927,19 @@ test('prompt announcements are only the delta since the previous run', async () 
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('worker effort defaults to low and is recorded without changing activation yet', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands } = makeCommands({ shown: card('c1') });
+    const { ctx, starts } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.deepEqual(readRun(repo, 'c1').effort, { requested: 'low', effective: 'low', downgraded: false });
+    assert.equal(Object.hasOwn(starts[0], 'reasoningEffort'), false, 'activation wiring waits for exec-research');
+    assert.equal(Object.hasOwn(starts[0], 'effort'), false, 'activation wiring waits for exec-research');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
