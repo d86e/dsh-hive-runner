@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.41] - 2026-12-07
+
+### Added
+
+- After a worker commit, the runner reads HEAD's commit message. A
+  `Merge-Conflict:` trailer creates a durable `merge_conflict_created` event and
+  one coder follow-up task titled `解决合并冲突：<first path>` with the
+  `Conflicted-Paths` scope, an anti-conflict-marker + package-build acceptance,
+  and the original task/conflict id in its goal.
+- Duplicate conflict follow-ups are skipped (and the event is marked deduped),
+  with an in-process guard for concurrent workers. Follow-up failures never
+  block or fail the original task's done record.
+
+### Tests
+
+- trailer creates task + event, no trailer creates nothing, duplicate skipped,
+  event fields include task/paths/commit/follow-up id; 359 tests pass.
+
 ## [1.0.40] - 2026-12-06
 
 ### Changed
@@ -1147,20 +1165,3 @@ without editing code or claiming cards.
 ### Published
 
 - npm: `dsh-hive-runner@0.6.1` on 2026-12-04.
-
-## [0.6.0] - 2026-12-04
-
-### Added
-
-- Merge-on-commit enforcement: every round preflights `<repo>/.git/hooks/pre-commit`,
-  a missing or non-moc hook is a deferrable environment error (backoff, no card failure,
-  no auto-pause), and a card is only recorded done when HEAD moved through that hook.
-- Hive-consensus worker protocol: worker prompts carry mandatory guard/commit/release
-  rules, the supervisor co-signs the card scope with `hive guard` before starting a
-  worker and injects `hive recall` lessons for that scope, and a scope held by another
-  agent fails only that card with the holder information.
-- Freeze mode: non-fix cards are left on the Hive board instead of being failed while
-  the repository is frozen; per-repository status reports `environmentError`, `mode`,
-  `frozenSkipped` and `lastSkipReason`.
-- A resident `HiveSupervisor` in the DSH host process: ticks every 30 s, reads the
-  ready cards of every configured repository and drains one repository at a time, while

@@ -39,7 +39,15 @@ function makeCommands(overrides = {}) {
       },
       async list(repo, options) {
         calls.push(['list', repo, options]);
-        return overrides.claimedCards ?? [];
+        return overrides.tasks ?? overrides.claimedCards ?? [];
+      },
+      async commitMessage(repo, sha) {
+        calls.push(['commitMessage', repo, sha]);
+        return overrides.commitMessage ?? '';
+      },
+      async add(repo, task, options) {
+        calls.push(['add', repo, task, options]);
+        return overrides.addResult ?? { id: 'follow-up-1', ...task };
       },
       async claim(repo, id, options) {
         calls.push(['claim', id, options]);
@@ -1704,6 +1712,80 @@ test('a first dispatch prompt has no previous-attempt section', async () => {
     assert.equal(result.state, 'done');
     assert.doesNotMatch(starts[0].prompt[0].text, /## Previous attempt/);
     assert.doesNotMatch(starts[0].prompt[0].text, /## Continuation instructions/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a Merge-Conflict trailer creates one coder follow-up task and an event', async () => {
+  const repo = tempRunRepo();
+  try {
+    const trailer = 'feat: merge work\n\nMerge-Conflict: src/a.ts\nConflicted-Paths: src/a.ts src/b.ts\n';
+    const { commands, calls } = makeCommands({
+      shown: card('c1'),
+      tasks: [],
+      commitMessage: trailer,
+      addResult: { id: 'fix-merge-1', title: 'created' },
+    });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    const add = calls.find(([name]) => name === 'add');
+    assert.ok(add, 'follow-up add was called');
+    assert.equal(add[2].title, '解决合并冲突：src/a.ts');
+    assert.equal(add[2].role, 'coder');
+    assert.deepEqual(add[2].scope, ['src/a.ts', 'src/b.ts']);
+    assert.match(add[2].acceptance, /! git grep -n '<<<<<<<' --/);
+    assert.match(add[2].acceptance, /pnpm -s build/);
+    assert.match(add[2].goal, /c1/);
+    assert.match(add[2].goal, /mc-bbbbbbbbbbbb/);
+    const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+    const event = events.find((entry) => entry.kind === 'merge_conflict_created');
+    assert.ok(event);
+    assert.equal(event.task, 'c1');
+    assert.equal(event.commit, AFTER);
+    assert.deepEqual(event.conflictPaths, ['src/a.ts', 'src/b.ts']);
+    assert.equal(event.followUpTask, 'fix-merge-1');
+    assert.equal(event.created, true);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a commit without a Merge-Conflict trailer creates no follow-up task', async () => {
+  const repo = tempRunRepo();
+  try {
+    const { commands, calls } = makeCommands({ shown: card('c1'), commitMessage: 'feat: no conflict here\n' });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    const result = await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.equal(calls.some(([name]) => name === 'add'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a duplicate merge-conflict follow-up is skipped and recorded as deduped', async () => {
+  const repo = tempRunRepo();
+  try {
+    const trailer = 'feat: merge work\n\nMerge-Conflict: src/a.ts\n';
+    const { commands, calls } = makeCommands({
+      shown: card('c1'),
+      tasks: [{ id: 'fix-existing', title: '解决合并冲突：src/a.ts', tags: [] }],
+      commitMessage: trailer,
+    });
+    const { ctx } = makeCtx();
+    const runner = makeRunner({ ctx, config: baseConfig(), commands });
+    await runner.runCard({ repo, card: card('c1'), parent: { id: 'parent-1' } });
+    assert.equal(calls.some(([name]) => name === 'add'), false);
+    const events = fs.readFileSync(path.join(repo, '.hive', 'events.jsonl'), 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+    const event = events.find((entry) => entry.kind === 'merge_conflict_created');
+    assert.equal(event.created, false);
+    assert.equal(event.followUpTask, 'fix-existing');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
