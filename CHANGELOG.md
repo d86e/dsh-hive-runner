@@ -13,6 +13,25 @@ iterations of the plugin before this repository was published.
 
 - README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task — `createTasks` defaults to `false`) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
 
+## [2.2.0] - 2026-12-08
+
+### Added
+
+- Capability-gated model/effort activation hints: when the host capability
+  resolver reports model selection enabled, the runner passes the task's
+  requested `model` and resolved effort to the **new** worker session; the host's
+  authorized-model list remains authoritative and the runner keeps no list.
+  Disabled/unavailable capability inherits the parent and records one run-record
+  capability gap. If the host rejects the hints, the runner retries once without
+  them and never fails the task. Capability state (enabled/authorized or disabled)
+  is recorded for queen reference; the switch location stays injected by the host.
+- Effort hint `off` maps to `none`; explicit none/off never falls back to low.
+
+### Tests
+
+- enabled hint pass-through, disabled inheritance/gap, host-rejection fallback,
+  off->none, config/default; 393 tests pass.
+
 ## [2.1.3] - 2026-12-08
 
 ### Added
@@ -1180,16 +1199,3 @@ without editing code or claiming cards.
 
 
 ### Published
-
-- npm: `dsh-hive-runner@0.6.7` on 2026-12-04.
-
-## [0.6.6] - 2026-12-04
-
-### Changed
-
-- Follows hive-consensus 1.5.0's announcement board: `hive claim` and `hive guard`
-  never block, so the runner no longer fails a card when another agent already
-  announced the same or a related path. `hive guard --json` overlaps are parsed,
-  logged (`card <id> in <repo> overlaps: ...`), kept on the last-run record and
-  treated as information: the worker keeps working and merge-on-commit three-way
-  merges the concurrent edits at commit time (unresolved conflicts stay as markers).

@@ -26,3 +26,10 @@ test('an unsupported effort downgrades to the nearest supported level and logs o
   const supportedHigh = { name: 'p2', supportedEfforts: ['none', 'high'] };
   assert.equal(resolveWorkerEffort({ effort: 'max' }, {}, supportedHigh).effective, 'high');
 });
+test('explicit off/none stays at none instead of the low default', () => {
+  assert.equal(resolveWorkerEffort({ effort: 'off' }, {}).effective, 'none');
+  assert.equal(resolveWorkerEffort({ effort: 'none' }, {}).effective, 'none');
+  assert.equal(resolveWorkerEffort({ effort: 'off' }, { workerEffort: 'medium' }).effective, 'none');
+  const provider = { name: 'off-provider', supportedReasoningEfforts: ['low', 'medium'] };
+  assert.equal(resolveWorkerEffort({ effort: 'off' }, {}, provider).effective, 'low', 'unsupported none falls back to the lowest available');
+});
