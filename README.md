@@ -78,8 +78,14 @@ the plugin never spawns processes outside the harness.
   unauthorized or unsupported → the worker inherits the parent, the run record records the
   capability gap, and the task never fails; a host rejection is retried once without hints.
   Subagents inherit the parent by default, so a thinking parent can still have `off`/`low`
-  workers. See hive
+  workers. After dispatch the child Session's actual model/effort is checked, and a mismatch
+  is recorded as a capability gap. On the DeepSeek runtime the strength ids are
+  `off`/`low`/`high`/`max`; Hive's `none` maps to `off` and `medium` to `high`. See hive
   [docs/OPERATIONS.md](https://github.com/d86e/hive/blob/main/docs/OPERATIONS.md).
+- **Queen self model selection.** The plugin registers `hive_set_model(provider?, model?,
+  reasoningEffort?)` for the queen: it changes only the calling queen's next step, validates
+  the route and effort against the live LLM runtime (unsupported values are rejected), and
+  rejects non-queen callers. It never targets a worker Session.
 
 ### Read-only cross-repository watches
 

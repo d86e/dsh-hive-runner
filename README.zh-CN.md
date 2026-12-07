@@ -39,8 +39,13 @@
   能力门控：只有宿主「子智能体可选择自己的模型」开关打开、且值在该开关的授权列表里时才传给
   新 worker（授权列表以宿主为准，runner 不维护列表）。开关关闭、未授权或级别不支持 → worker
   继承父级，run record 记录能力缺口，任务绝不失败；宿主拒绝时去掉提示重试一次。子代理默认
-  继承父级，所以父级开思考时仍可把 worker 设成 `off`/`low`。见 hive
+  继承父级，所以父级开思考时仍可把 worker 设成 `off`/`low`。派发后会核对子会话实际的
+  model/effort，不一致会记为能力缺口。DeepSeek 运行时的强度 id 是 `off`/`low`/`high`/`max`；
+  Hive 的 `none` 映射为 `off`、`medium` 映射为 `high`。见 hive
   [docs/OPERATIONS.md](https://github.com/d86e/hive/blob/main/docs/OPERATIONS.md)。
+- **女王自选模型。** 插件为女王注册 `hive_set_model(provider?, model?, reasoningEffort?)`：只改
+  发起调用女王的下一步，provider/模型/强度会先在运行时校验（不支持的值会被拒绝），非女王调用
+  会被拒绝；绝不会改到某个 worker 会话。
 
 ### 跨仓只读订阅
 
