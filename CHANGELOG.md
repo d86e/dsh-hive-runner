@@ -43,6 +43,10 @@ iterations of the plugin before this repository was published.
 - worker env contains task id/scope JSON, queen/host env restored and clean;
   no-scope injects `[]`; 378 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@2.1.1` on 2026-12-08.
+
 ## [2.1.0] - 2026-12-07
 
 ### Added
