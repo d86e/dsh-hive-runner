@@ -72,10 +72,13 @@ the plugin never spawns processes outside the harness.
   best-effort and never blocks or fails the original task.
 - **Token discipline.** Worker prompts inject at most `lessonPromptLimit` (default 3)
   scope-matched lessons and only the announcements appended since the previous run, capped at
-  16 KB; the worker effort policy defaults to `low` (`workerEffort`): explicit `none`/`off`
-  lowers it, only explicit `high`/`max` raises it, and an unsupported level downgrades to the
-  nearest supported one (logged once; the resolved effort is recorded on the run record).
-  Provider activation wiring is pending. See hive
+  16 KB. A card's `model`/`effort` hints are capability-gated: they reach the new worker only
+  while the host's "subagents may choose their own model" switch is on and the value is on its
+  authorized list (the host list is authoritative; the runner keeps none). Switch off,
+  unauthorized or unsupported → the worker inherits the parent, the run record records the
+  capability gap, and the task never fails; a host rejection is retried once without hints.
+  Subagents inherit the parent by default, so a thinking parent can still have `off`/`low`
+  workers. See hive
   [docs/OPERATIONS.md](https://github.com/d86e/hive/blob/main/docs/OPERATIONS.md).
 
 ### Read-only cross-repository watches
@@ -498,7 +501,7 @@ accepted as plugin `config`. User-facing keys:
 | `maxConcurrentRepos` | `2` | How many repositories may work at the same time |
 | `cardTimeoutMs` | `1800000` | Hard limit per task: abort the agent and fail the task at the deadline |
 | `lessonPromptLimit` | `3` | Max scope-matched lessons injected into one worker prompt (top-k by weight) |
-| `workerEffort` | `low` | Reasoning effort for a task without an explicit `effort` hint; explicit `none`/`off` lowers it, only explicit `high`/`max` raises it, and an unsupported level downgrades to the nearest supported one |
+| `workerEffort` | `low` | Reasoning effort for a task without an explicit `effort` hint; explicit `none`/`off` lowers it and never falls back to `low`; hints apply only with the host model-selection capability, otherwise the worker inherits the parent and the run record notes the gap |
 | `heartbeatWarnMs` / `heartbeatIntervalMs` | `300000` / `30000` | Mark a running agent as heartbeat-warn after this long without output / how often to check |
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | Initial/fallback per-role agent limits |
 | `defaultRoleConcurrency` | `5` | Fallback for roles not listed in `roleConcurrency` |

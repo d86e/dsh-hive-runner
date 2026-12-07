@@ -12,7 +12,7 @@ iterations of the plugin before this repository was published.
 ### Documentation
 
 - README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task — `createTasks` defaults to `false`) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
-- README config table adds `lessonPromptLimit` (default `3`) and `workerEffort` (default `low`); a token-discipline bullet documents the 16 KB prompt cap, delta-only announcements, top-3 lessons and the effort policy (`none`/`off` lowers, only explicit `high`/`max` raises, unsupported levels downgrade to the nearest supported; provider activation wiring pending).
+- README config table adds `lessonPromptLimit` (default `3`) and `workerEffort` (default `low`); a token-discipline bullet documents the 16 KB prompt cap, delta-only announcements, top-3 lessons and the capability-gated model/effort hints (the host model-selection switch and its authorized list are authoritative; switch off, unauthorized or unsupported → the worker inherits the parent, the run record records the gap, and the task never fails; subagents inherit the parent by default).
 
 ## [2.2.0] - 2026-12-08
 
