@@ -71,6 +71,23 @@ the plugin never spawns processes outside the harness.
   are gone and the package build passes) and records a `merge_conflict_created` event. It is
   best-effort and never blocks or fails the original task.
 
+### Read-only cross-repository watches
+
+`.hive/watch.json` lists other repositories to observe (`name`, `repo`, `ref`, `paths`,
+`createTasks`). Patrol reads each watched ref's blob SHAs and the target's
+`refs/hive/v1/gate`: the first successful read is a baseline, a change fires only behind a
+green gate, `(repo, path, newSha)` is deduplicated, unreachable targets back off, and the
+watched repository is never written. A fired change appends a `cross_repo_change` event
+locally and, with `createTasks: true`, creates a coder task
+`适配 <repo> 契约变更：<path>`. The watch list and its gate state are exposed in status;
+format and behavior map live in
+[hive docs/OPERATIONS.md](https://github.com/d86e/hive/blob/main/docs/OPERATIONS.md).
+
+Lesson outcomes feed back into the shared memory: the lesson ids injected into a task are
+stored on its run record, and after `done`/`failed` the supervisor calls
+`hive lesson record` with `pass`/`fail` (best effort; a failure never changes the task
+result).
+
 ## Agent sessions
 
 Agents run in the **queen conversation**: the Session where you opened the Hive panel

@@ -35,6 +35,20 @@
 - **分布式节点。** 有 `.hive/sync.json` 的仓库按 hub 或 worker 节点运行：worker 在每个派发 tick 前跑一次 `hive sync once`；同步失败会拦住该轮的新认领（退避 + `sync-failed` 异常 + `sync_failed` 事件），对端节点由未过期 claim 推导——没有心跳 ref。没有该文件时仓库保持本地单节点（`node: null`）。
 - **合并冲突跟进。** 完成任务的提交里带 merge-on-commit 的 `Merge-Conflict:` / `Conflicted-Paths:` trailer 时，supervisor 建一个去重的 coder 任务解决这些路径（标签 `merge-conflict:<id>`，验收要求标记消失且包构建通过），并记录 `merge_conflict_created` 事件。这是 best-effort，从不阻塞或影响原任务。
 
+### 跨仓只读订阅
+
+`.hive/watch.json` 列出要观察的其它仓库（`name`、`repo`、`ref`、`paths`、
+`createTasks`）。巡检读取被观察 ref 上这些路径的 blob SHA，以及目标仓库的
+`refs/hive/v1/gate`：第一次成功读取是基线；只有 gate 变绿后的变更才触发；`(repo, path, newSha)`
+去重；目标不可达时退避；被观察仓库永远不会被写入。触发时在本地追加 `cross_repo_change`
+事件，若 `createTasks: true` 再建一个标题为 `适配 <repo> 契约变更：<path>` 的 coder 任务。
+状态里会暴露 watch 列表与 gate 状态；格式与行为见
+[hive docs/OPERATIONS.md](https://github.com/d86e/hive/blob/main/docs/OPERATIONS.md)。
+
+经验结果会回流到共享记忆：注入给任务的 lesson id 记录在它的 run record 里，任务
+`done`/`failed` 后 supervisor 用 pass/fail 调 `hive lesson record`（best effort，失败不会
+改变任务结果）。
+
 ## 智能体会话归属
 
 智能体跑在**女王会话**里：你打开 Hive 面板并完成 `hive init`（或女王接管）的那个会话；
