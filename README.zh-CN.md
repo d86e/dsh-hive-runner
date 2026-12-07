@@ -35,7 +35,7 @@
 - **分布式节点。** 有 `.hive/sync.json` 的仓库按 hub 或 worker 节点运行：worker 在每个派发 tick 前跑一次 `hive sync once`；同步失败会拦住该轮的新认领（退避 + `sync-failed` 异常 + `sync_failed` 事件），对端节点由未过期 claim 推导——没有心跳 ref。没有该文件时仓库保持本地单节点（`node: null`）。
 - **合并冲突跟进。** 完成任务的提交里带 merge-on-commit 的 `Merge-Conflict:` / `Conflicted-Paths:` trailer 时，supervisor 建一个去重的 coder 任务解决这些路径（标签 `merge-conflict:<id>`，验收要求标记消失且包构建通过），并记录 `merge_conflict_created` 事件。这是 best-effort，从不阻塞或影响原任务。
 - **Token 纪律。** worker prompt 最多注入 `lessonPromptLimit`（默认 3）条 scope 匹配的经验，
-  公告只带上次运行以来的增量，整份 prompt 有 16 KB 上限。任务卡的 `model`/`effort` 提示受
+  公告只带上次运行以来的增量，整份 prompt 有 16 KB 上限。任务的 `model`/`effort` 提示受
   能力门控：只有宿主「子智能体可选择自己的模型」开关打开、且值在该开关的授权列表里时才传给
   新 worker（授权列表以宿主为准，runner 不维护列表）。开关关闭、未授权或级别不支持 → worker
   继承父级，run record 记录能力缺口，任务绝不失败；宿主拒绝时去掉提示重试一次。子代理默认
@@ -183,7 +183,7 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
 放宽**？先把理解明确说出来（"这把目标收窄为 X"）再动手。女王不会悄悄改目标；**目标本身变了**
 属于要交给人类的四类情况之一，但在已确认的目标框架内，她自主决定并事后汇报。
 
-**自主性。** 拆卡、改任务细节、拆分、删除卡片、调顺序、暂停/恢复、重试、架构复审 reject、
+**自主性。** 拆任务、改任务细节、拆分、删除任务、调顺序、暂停/恢复、重试、架构复审 reject、
 标记 superseded——这些都由女王自己决定，做完汇报「改了什么、为什么」，不需要事前征求同意。
 只有四类情况找人类：(1) 目标本身变了，或含糊到无法判断范围；(2) 两个要求互相冲突且无法
 自洽取舍；(3) 不可逆或高代价动作（发版、删仓库级数据、对外发布）；(4) 同一任务处置 3 次
@@ -199,7 +199,7 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
   状态不变。子任务可覆盖 role/scope/acceptance/after，priority 与 tags 继承父任务。
 - **supersede** —— `hive_tasks action=supersede` 只加 superseded 标记，**不改四态**（必须给
   reason）：正在 claimed/running 的任务也可以标记并让它跑完，此后不再派发、也不参与门禁进度。
-- **rm** —— `hive_tasks action=rm` 删除已无价值的卡；女王会先写带卡片摘要的处置事件，删除
+- **rm** —— `hive_tasks action=rm` 删除已无价值的任务；女王会先写带任务摘要的处置事件，删除
   不会无声消失。
 
 拆解是持续过程：每轮只产出「现在能确定的」任务，后续消息与新发现再用 add/edit/split 调整。
@@ -207,14 +207,14 @@ outstanding/failed 与 `releaseReady`、`reason`）。`releaseReady` 为 true �
 
 | 情况 | 女王动作 |
 | --- | --- |
-| 受影响卡在运行 | `hive_intervene action=pause`（停该仓库新派发）或 `action=abort`（立刻停掉该 worker，卡按 reason 记 failed），或让它跑完再 `action=supersede` |
-| 受影响卡仅被 claim 等待 | `hive_tasks action=edit`（优先级/依赖）或 `supersede`，必要时再 reopen/rebuild |
-| 已完成的卡被推翻 | reopen（带指导）或新开细粒度修正卡，用 `after` 关联 |
-| 依赖消失 | 改受影响卡的 `after`，或重新拆卡 |
+| 受影响任务在运行 | `hive_intervene action=pause`（停该仓库新派发）或 `action=abort`（立刻停掉该 worker，任务按 reason 记 failed），或让它跑完再 `action=supersede` |
+| 受影响任务仅被 claim 等待 | `hive_tasks action=edit`（优先级/依赖）或 `supersede`，必要时再 reopen/rebuild |
+| 已完成的任务被推翻 | reopen（带指导）或新开细粒度修正任务，用 `after` 关联 |
+| 依赖消失 | 改受影响任务的 `after`，或重新拆任务 |
 
 事件保证可追溯：hive-tasks 写 `task_edit` / `task_split` / `task_supersede` 到
 `.hive/events.jsonl`；runner 为女王的决策写 `queen_intervention { card, action, reason }`。
-每次汇报都要说明**改了什么、为什么、影响了哪些卡**。
+每次汇报都要说明**改了什么、为什么、影响了哪些任务**。
 
 ### 架构复审会被审计
 

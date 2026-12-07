@@ -72,7 +72,7 @@ the plugin never spawns processes outside the harness.
   best-effort and never blocks or fails the original task.
 - **Token discipline.** Worker prompts inject at most `lessonPromptLimit` (default 3)
   scope-matched lessons and only the announcements appended since the previous run, capped at
-  16 KB. A card's `model`/`effort` hints are capability-gated: they reach the new worker only
+  16 KB. A task's `model`/`effort` hints are capability-gated: they reach the new worker only
   while the host's "subagents may choose their own model" switch is on and the value is on its
   authorized list (the host list is authoritative; the runner keeps none). Switch off,
   unauthorized or unsupported → the worker inherits the parent, the run record records the
@@ -164,7 +164,7 @@ metadata (add/reopen/retry/rm), roles and lessons are coordination state, not co
 Worker Sessions are exempt first: the guard asks the supervisor's
 `isWorkerSession(sessionId)` registry (activeRuns, including a child id reserved
 before activation) and falls back to `parentSession === queenSessionId` or
-`origin: "subagent"`, so a card worker keeps write/edit/bash even when its cwd is
+`origin: "subagent"`, so a task worker keeps write/edit/bash even when its cwd is
 the initialized repository. The veto covers only the queen's own tool calls;
 supervisor dispatch (`ctx.subagents.startActivation`) and a worker's own subagent
 calls are not tool calls and remain allowed.
@@ -213,12 +213,12 @@ flushed on the next patrol/registration.
 
 Long-running processes are agent work, not a human step. A repository can declare
 its services in `.hive/services.yaml` (`name`, `command`, `port`, optional 127.0.0.1
-`health`). A `service`-role card's worker prompt carries the declared start command;
+`health`). A `service`-role task's worker prompt carries the declared start command;
 the worker starts it in the exact detached form
 `setsid nohup <command> >> .hive/services/<name>.log 2>&1 &` and records
 `.hive/services/<name>.json` (PID/port). The acceptance command is a local health
-check, so the card can be done while the service keeps running. The patrol reads the
-records, probes the declared ports, and creates/reopens a service card when a service
+check, so the task can be done while the service keeps running. The patrol reads the
+records, probes the declared ports, and creates/reopens a service task when a service
 is down, recording `service_down` / `service_started` events. `hive_ops action=services`
 shows declared/running state; commands and ports outside `.hive/services.yaml` are
 rejected.
@@ -299,7 +299,7 @@ silently, and a change to the goal itself goes to the human — but inside the c
 frame she decides autonomously and reports afterwards.
 
 **Autonomy.** The queen decides on her own: splitting, editing task details, splitting/removing
-cards, ordering, pausing/resuming, retrying, arch-review reject, superseding. She reports
+tasks, ordering, pausing/resuming, retrying, arch-review reject, superseding. She reports
 "what changed and why" after the fact instead of asking for permission in advance. Only four
 things go to the human: (1) the goal itself changed, or is too ambiguous to judge the scope;
 (2) two requirements conflict with no self-consistent trade-off; (3) an irreversible or
@@ -319,23 +319,23 @@ The task tree is a living structure, not a one-shot plan:
 - **supersede** — `hive_tasks action=supersede` marks a task as superseded **without changing
   its state** (a reason is required), so a claimed/running task can be marked and allowed to
   finish; it is never dispatched again and never gates the pipeline.
-- **rm** — `hive_tasks action=rm` deletes a card whose content has no value; the queen records
-  an intervention event with the card summary first, so the deletion is visible in the history.
+- **rm** — `hive_tasks action=rm` deletes a task whose content has no value; the queen records
+  an intervention event with the task summary first, so the deletion is visible in the history.
 
-Decomposition is continuous: plan only what can be determined now, and add/edit/split cards as
+Decomposition is continuous: plan only what can be determined now, and add/edit/split tasks as
 later messages and discoveries arrive. Every change also evaluates its impact:
 
 | Situation | Queen action |
 | --- | --- |
-| an affected card is running | `hive_intervene action=pause` (stop new dispatch for the repo) or `action=abort` (stop that worker now; the card is recorded failed with the reason), or let it finish and `action=supersede` it |
-| an affected card is claimed but waiting | `hive_tasks action=edit` (priority/after) or `supersede`, then reopen/rebuild as needed |
-| a done card was overturned | reopen it (with guidance) or add a fine-grained correction card linked with `after` |
+| an affected task is running | `hive_intervene action=pause` (stop new dispatch for the repo) or `action=abort` (stop that worker now; the task is recorded failed with the reason), or let it finish and `action=supersede` it |
+| an affected task is claimed but waiting | `hive_tasks action=edit` (priority/after) or `supersede`, then reopen/rebuild as needed |
+| a done task was overturned | reopen it (with guidance) or add a fine-grained correction task linked with `after` |
 | a dependency disappeared | edit the dependents' `after` list, or split them again |
 
 Events make the history auditable: hive-tasks writes `task_edit`, `task_split` and
 `task_supersede` to `.hive/events.jsonl`; the runner writes `queen_intervention
 { card, action, reason }` for the queen's decisions. Every report states **what changed, why,
-and which cards were affected**.
+and which tasks were affected**.
 
 ### Architecture review is audited
 
