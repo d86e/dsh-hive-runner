@@ -1354,10 +1354,14 @@ test('dispatch honours min(cap, runtime)', async () => {
   assert.equal(starts.length, 3, 'completion refills the single slot');
 });
 
+
 const SYNC_JSON = path.join('.hive', 'sync.json');
 function writeNodeSync(repo, config) {
   fs.mkdirSync(path.join(repo, '.hive'), { recursive: true });
   fs.writeFileSync(path.join(repo, SYNC_JSON), JSON.stringify(config, null, 2) + '\n');
+}
+function nodeOf(h, repo) {
+  return (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
 }
 
 test('without sync.json the supervisor keeps local single-node behaviour', async () => {
@@ -1367,7 +1371,7 @@ test('without sync.json the supervisor keeps local single-node behaviour', async
     const h = harness({ repo, syncOnce: async () => { syncCalls += 1; } });
     await h.supervisor.tick();
     assert.equal(syncCalls, 0);
-    assert.equal((h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node, null);
+    assert.equal(nodeOf(h, repo), null);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -1382,10 +1386,11 @@ test('a worker syncs once before every tick and reports node status', async () =
       repo,
       syncOnce: async (target) => { calls.push(target); },
       ready: { [repo]: [] },
+      listClaimed: async () => [],
     });
     await h.supervisor.tick();
     assert.deepEqual(calls, [repo]);
-    const node = (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
+    const node = nodeOf(h, repo);
     assert.equal(node.name, 'm2');
     assert.equal(node.role, 'worker');
     assert.equal(node.remote, 'git@hub:panel.git');
@@ -1400,45 +1405,57 @@ test('a worker syncs once before every tick and reports node status', async () =
   }
 });
 
-test('a failed worker sync blocks new claims for that round but keeps the heartbeat', async () => {
+test('a failed worker sync blocks new claims for that round', async () => {
   const repo = tempRepo();
   try {
     writeNodeSync(repo, { v: 1, role: 'worker', name: 'm3', remote: 'git@hub:panel.git' });
     const h = harness({
       repo,
       ready: { [repo]: [card('c1')] },
+      listClaimed: async () => [],
       syncOnce: async () => { throw new Error('remote unreachable'); },
     });
     await h.supervisor.tick();
     assert.equal(h.runCards.length, 0, 'no new task is claimed while sync is down');
-    const node = (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
-    assert.match(node.lastSyncError, /remote unreachable/);
-    assert.ok(fs.existsSync(path.join(repo, '.hive', 'nodes', 'm3.json')));
+    assert.match(nodeOf(h, repo).lastSyncError, /remote unreachable/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
 
-test('a hub writes its own heartbeat and status exposes node peers', async () => {
+test('peers are derived from unexpired leases only', async () => {
   const repo = tempRepo();
   try {
     writeNodeSync(repo, { v: 1, role: 'hub', name: 'hub-1', remote: 'git@hub:panel.git' });
-    const h = harness({ repo });
+    const h = harness({
+      repo,
+      listClaimed: async () => [
+        { id: 'task-live', owner: 'w1', claimedUntil: new Date(h.now() + 60_000).toISOString() },
+        { id: 'task-dead', owner: 'w2', claimedUntil: new Date(h.now() - 60_000).toISOString() },
+      ],
+    });
     await h.supervisor.tick();
-    const nodeFile = path.join(repo, '.hive', 'nodes', 'hub-1.json');
-    assert.ok(fs.existsSync(nodeFile));
-    const node = (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
-    assert.equal(node.name, 'hub-1');
+    const node = nodeOf(h, repo);
     assert.equal(node.role, 'hub');
-    assert.equal(node.online, true);
-    assert.equal(node.lastSyncError, null);
+    const live = node.peers.find((peer) => peer.name === 'w1');
+    const dead = node.peers.find((peer) => peer.name === 'w2');
+    assert.equal(live.online, true);
+    assert.equal(live.task, 'task-live');
+    assert.equal(typeof live.lastActivity, 'string');
+    assert.equal(dead.online, false);
+    assert.equal(dead.task, 'task-dead');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
 
-    fs.writeFileSync(path.join(repo, '.hive', 'nodes', 'w1.json'), JSON.stringify({
-      v: 1, name: 'w1', role: 'worker', remote: 'git@hub:panel.git',
-      heartbeatAt: new Date().toISOString(), ttlSec: 90,
-    }));
-    const withPeer = (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
-    assert.ok(withPeer.peers.some((peer) => peer.name === 'w1' && peer.online === true));
+test('no leases means no peers', async () => {
+  const repo = tempRepo();
+  try {
+    writeNodeSync(repo, { v: 1, role: 'hub', name: 'hub-2', remote: 'git@hub:panel.git' });
+    const h = harness({ repo, listClaimed: async () => [] });
+    await h.supervisor.tick();
+    assert.deepEqual(nodeOf(h, repo).peers, []);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

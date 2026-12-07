@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.43] - 2026-12-07
+
+### Fixed
+
+- Corrected distributed-node liveness: no `nodes/<name>` heartbeat blob is
+  written. A node is online while it has an unexpired claim; peers are derived
+  from claimed leases (`owner`, tasks, lastActivity = lease time, online).
+  Unexpired leases are online, expired leases are offline and remain the
+  authoritative signal for hub claim recovery; no leases -> empty peers.
+- Worker per-tick `hive sync once` and failure-blocks-dispatch behaviour is
+  retained; no sync.json remains local single-node (node=null).
+
+### Tests
+
+- no lease -> no peers, expired -> offline, valid -> online, worker sync every
+  tick, sync failure no dispatch; 364 tests pass.
+
 ## [1.0.42] - 2026-12-07
 
 ### Added
@@ -1154,11 +1171,3 @@ without editing code or claiming cards.
 
 - Every Hive/git command now runs with an explicit `HIVE_AGENT=<claim identity>`
   environment entry (including git commit), so the merge-on-commit pre-commit
-  hook never skips lease enforcement with "HIVE_AGENT is not set".
-- Worker subagent activations inject `HIVE_AGENT` into the in-process worker
-  environment for their lifetime (reference-counted and restored afterwards),
-  because DSH's model-facing bash tool only inherits ambient environment.
-- The worker prompt now requires `HIVE_AGENT` on every command, especially
-  `git commit`, and tells the worker that a hook warning about the missing
-  variable is an environment error rather than success.
-- The runner detects that hook warning in the worker output and raises the
