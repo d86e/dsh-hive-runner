@@ -13,6 +13,21 @@ iterations of the plugin before this repository was published.
 
 - README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
 
+## [2.1.1] - 2026-12-07
+
+### Added
+
+- Worker dispatch injects `HIVE_TASK_ID=<task>` and
+  `HIVE_TASK_SCOPE=<JSON array>` (empty task scope -> `[]`) into the worker-only
+  environment alongside HIVE_AGENT/INSTANCE/EVENT_ACTOR. The previous host
+  environment is restored when the worker releases, so queen/human sessions do
+  not inherit the worker task variables.
+
+### Tests
+
+- worker env contains task id/scope JSON, queen/host env restored and clean;
+  no-scope injects `[]`; 378 tests pass.
+
 ## [2.1.0] - 2026-12-07
 
 ### Added
@@ -1158,26 +1173,3 @@ without editing code or claiming cards.
 - Lessons are now a pair: before dispatch `hive recall` runs for every scope path plus
   the repository root and the deduplicated matches lead the worker prompt
   (`## Recalled experience (hive recall)`); after the work, workers write genuinely new
-  knowledge with `hive lesson add`. A read error is logged and recorded on the run
-  record, never a card failure.
-- Last-run records carry the optional `overlaps` array (`{ key, agent, task,
-  expiresAt }`, valid entries only, at most 100) on the opening `running` write and the
-  terminal write, and the `lessons` summary (`{ count, scopes, error? }`) the panel
-  reads to show how many lessons were read.
-
-### Fixed
-
-- The last-run record's `output` is now the worker's **final result message** only:
-  the text blocks of the last assistant message. Reasoning/thinking blocks, tool calls
-  and the narration around them are stripped, and the provider diagnostic is no longer
-  appended (the card verdict already carries the failure reason). If a provider returns
-  no typed text block, the last non-empty text is used as a fallback; a run with no
-  text at all falls back to the card verdict. The 200-line/32-KiB cap is unchanged.
-
-### Removed
-
-- The consensus claim-expiry abort: the `leaseCheckMs` config key and
-  `DEFAULT_LEASE_CHECK_MS` export, the claim-deadline interval and the lease-expiry
-  failure branch. The hard `cardTimeoutMs` remains; the claim deadline stays as status
-  observability only.
-- The `hive/no-hive-agent-env` deferrable error and the hook-warning detection it fed

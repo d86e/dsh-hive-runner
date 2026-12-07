@@ -123,6 +123,8 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
   const starts = [];
   const envs = [];
   const instances = [];
+  const taskIds = [];
+  const taskScopes = [];
   let disposed = 0;
   const subagents = {
     getProvider(name) {
@@ -132,6 +134,8 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
       starts.push(request);
       envs.push(process.env.HIVE_AGENT);
       instances.push(process.env.HIVE_INSTANCE);
+      taskIds.push(process.env.HIVE_TASK_ID);
+      taskScopes.push(process.env.HIVE_TASK_SCOPE);
       if (startThrows !== undefined) throw startThrows;
       return {
         childId: 'child-1',
@@ -154,7 +158,7 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
       return undefined;
     },
   };
-  return { ctx, starts, envs, instances, disposed: () => disposed };
+  return { ctx, starts, envs, instances, taskIds, taskScopes, disposed: () => disposed };
 }
 
 function baseConfig(roleConcurrency = { coder: 5, tester: 5 }) {
@@ -549,23 +553,36 @@ test('the prompt tells the worker to use the claim identity for guard', () => {
 test('workers run with the claim identity and their card instance injected, and the host env is restored', async () => {
   const previousAgent = process.env.HIVE_AGENT;
   const previousInstance = process.env.HIVE_INSTANCE;
+  const previousTaskId = process.env.HIVE_TASK_ID;
+  const previousTaskScope = process.env.HIVE_TASK_SCOPE;
   delete process.env.HIVE_AGENT;
   delete process.env.HIVE_INSTANCE;
+  delete process.env.HIVE_TASK_ID;
+  delete process.env.HIVE_TASK_SCOPE;
   try {
-    const { commands } = makeCommands();
-    const { ctx, envs, instances } = makeCtx();
+    const scoped = { ...card('c1'), scope: ['src/a.ts', 'proto/**'] };
+    const { commands } = makeCommands({ shown: scoped });
+    const { ctx, envs, instances, taskIds, taskScopes } = makeCtx();
     const runner = makeRunner({ ctx, config: baseConfig(), commands });
-    const result = await runner.runCard({ repo: REPO, card: card('c1'), parent: { id: 'parent-1' } });
+    const result = await runner.runCard({ repo: REPO, card: scoped, parent: { id: 'parent-1' } });
     assert.equal(result.state, 'done');
     assert.deepEqual(envs, ['dsh'], 'the worker activation must see HIVE_AGENT=dsh');
     assert.deepEqual(instances, ['c1'], 'the worker activation must see its own card id as HIVE_INSTANCE');
+    assert.deepEqual(taskIds, ['c1'], 'the worker activation must see HIVE_TASK_ID');
+    assert.deepEqual(taskScopes, [JSON.stringify(['src/a.ts', 'proto/**'])], 'the worker activation must see the task scope JSON');
     assert.equal(process.env.HIVE_AGENT, undefined, 'host HIVE_AGENT must be restored after the worker');
     assert.equal(process.env.HIVE_INSTANCE, undefined, 'host HIVE_INSTANCE must be restored after the worker');
+    assert.equal(process.env.HIVE_TASK_ID, undefined, 'host HIVE_TASK_ID must be restored after the worker');
+    assert.equal(process.env.HIVE_TASK_SCOPE, undefined, 'host HIVE_TASK_SCOPE must be restored after the worker');
   } finally {
     if (previousAgent === undefined) delete process.env.HIVE_AGENT;
     else process.env.HIVE_AGENT = previousAgent;
     if (previousInstance === undefined) delete process.env.HIVE_INSTANCE;
     else process.env.HIVE_INSTANCE = previousInstance;
+    if (previousTaskId === undefined) delete process.env.HIVE_TASK_ID;
+    else process.env.HIVE_TASK_ID = previousTaskId;
+    if (previousTaskScope === undefined) delete process.env.HIVE_TASK_SCOPE;
+    else process.env.HIVE_TASK_SCOPE = previousTaskScope;
   }
 });
 
