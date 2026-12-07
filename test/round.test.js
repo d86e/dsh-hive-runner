@@ -119,7 +119,7 @@ function makeCommands(overrides = {}) {
   };
 }
 
-function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, startThrows, rejectHintedActivation = false } = {}) {
+function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, startThrows, rejectHintedActivation = false, childHeaderConfig } = {}) {
   const starts = [];
   const envs = [];
   const instances = [];
@@ -137,8 +137,14 @@ function makeCtx({ agents = [], startResult = { stopReason: 'completed' }, start
       taskIds.push(process.env.HIVE_TASK_ID);
       taskScopes.push(process.env.HIVE_TASK_SCOPE);
       if (startThrows !== undefined) throw startThrows;
-      if (rejectHintedActivation === true && (request.model !== undefined || request.reasoningEffort !== undefined)) {
+      if (rejectHintedActivation === true && request.agentOptions !== undefined) {
         throw new Error('model is not in the authorized list');
+      }
+      if (childHeaderConfig !== undefined && !agents.some((agent) => agent?.id === 'child-1')) {
+        agents.push({
+          id: 'child-1',
+          session: { requestHeader: () => ({ config: childHeaderConfig }) },
+        });
       }
       return {
         childId: 'child-1',
@@ -1953,11 +1959,11 @@ test('capability enabled passes task model/effort to the new worker session', as
     const shown = { ...card('c1'), model: 'model-x', effort: 'high' };
     const { commands } = makeCommands({ shown });
     const { ctx, starts } = makeCtx();
-    const runner = makeRunner({ ctx, config: baseConfig(), commands, modelCapability: () => true });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands, modelCapability: () => ({ enabled: true, provider: 'p', model: 'model-x', modelAllowed: true, supportedEfforts: ['low', 'high'] }) });
     const result = await runner.runCard({ repo, card: shown, parent: { id: 'parent-1' } });
     assert.equal(result.state, 'done');
-    assert.equal(starts[0].model, 'model-x');
-    assert.equal(starts[0].reasoningEffort, 'high');
+    assert.equal(Object.hasOwn(starts[0], 'model'), false, 'top-level model is ignored by DSH');
+    assert.deepEqual(starts[0].agentOptions, { provider: 'p', model: 'model-x', reasoningEffort: 'high' });
     const record = readRun(repo, 'c1');
     assert.equal(record.capabilityStatus, 'enabled');
     assert.equal(record.model, 'model-x');
@@ -1976,8 +1982,7 @@ test('capability disabled inherits the parent model/effort and records one gap',
     const runner = makeRunner({ ctx, config: baseConfig(), commands, modelCapability: () => false });
     const result = await runner.runCard({ repo, card: shown, parent: { id: 'parent-1' } });
     assert.equal(result.state, 'done');
-    assert.equal(starts[0].model, undefined);
-    assert.equal(starts[0].reasoningEffort, undefined);
+    assert.equal(starts[0].agentOptions, undefined);
     const record = readRun(repo, 'c1');
     assert.equal(record.capabilityStatus, 'disabled');
     assert.equal(record.capabilityGap, true);
@@ -1992,17 +1997,55 @@ test('a host rejection of task hints falls back once and never fails the task', 
     const shown = { ...card('c1'), model: 'unauthorized-model', effort: 'high' };
     const { commands } = makeCommands({ shown });
     const { ctx, starts } = makeCtx({ rejectHintedActivation: true });
-    const runner = makeRunner({ ctx, config: baseConfig(), commands, modelCapability: () => true });
+    const runner = makeRunner({ ctx, config: baseConfig(), commands, modelCapability: () => ({ enabled: true, provider: 'p', model: 'unauthorized-model', modelAllowed: true, supportedEfforts: ['low', 'high'] }) });
     const result = await runner.runCard({ repo, card: shown, parent: { id: 'parent-1' } });
     assert.equal(result.state, 'done');
     assert.equal(starts.length, 2, 'one hinted attempt then parent-inherited retry');
-    assert.equal(starts[0].model, 'unauthorized-model');
-    assert.equal(starts[1].model, undefined);
-    assert.equal(starts[1].reasoningEffort, undefined);
+    assert.deepEqual(starts[0].agentOptions, { provider: 'p', model: 'unauthorized-model', reasoningEffort: 'high' });
+    assert.equal(starts[1].agentOptions, undefined);
     const record = readRun(repo, 'c1');
     assert.equal(record.capabilityStatus, 'fallback');
     assert.equal(record.capabilityGap, true);
     assert.match(record.capabilityGapReason, /authorized/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the dispatched child request header is checked against the requested route', async () => {
+  const repo = tempRunRepo();
+  try {
+    const shown = { ...card('c1'), model: 'model-x', effort: 'high' };
+    const { commands } = makeCommands({ shown });
+    const { ctx } = makeCtx({ childHeaderConfig: { provider: 'p', model: 'model-x', reasoningEffort: 'high' } });
+    const runner = makeRunner({
+      ctx,
+      config: baseConfig(),
+      commands,
+      modelCapability: () => ({ enabled: true, provider: 'p', model: 'model-x', modelAllowed: true, supportedEfforts: ['low', 'high'] }),
+    });
+    const result = await runner.runCard({ repo, card: shown, parent: { id: 'parent-1' } });
+    assert.equal(result.state, 'done');
+    assert.notEqual(readRun(repo, 'c1').capabilityGap, true);
+
+    const repo2 = tempRunRepo();
+    try {
+      const { commands: commands2 } = makeCommands({ shown });
+      const ctx2 = makeCtx({ childHeaderConfig: { provider: 'p', model: 'different-model', reasoningEffort: 'low' } }).ctx;
+      const runner2 = makeRunner({
+        ctx: ctx2,
+        config: baseConfig(),
+        commands: commands2,
+        modelCapability: () => ({ enabled: true, provider: 'p', model: 'model-x', modelAllowed: true, supportedEfforts: ['low', 'high'] }),
+      });
+      await runner2.runCard({ repo: repo2, card: shown, parent: { id: 'parent-1' } });
+      const record = readRun(repo2, 'c1');
+      assert.equal(record.capabilityStatus, 'mismatch');
+      assert.equal(record.capabilityGap, true);
+      assert.match(record.capabilityGapReason, /dispatch header mismatch/);
+    } finally {
+      fs.rmSync(repo2, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

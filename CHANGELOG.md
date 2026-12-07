@@ -14,6 +14,30 @@ iterations of the plugin before this repository was published.
 - README (en + zh): document read-only cross-repository watches (`.hive/watch.json`, baseline/green-gate trigger, dedupe, read-only target, `cross_repo_change`, optional adapter task — `createTasks` defaults to `false`) and the lesson outcome feedback (`hive lesson record` pass/fail from the run record, best effort), linking hive `docs/OPERATIONS.md`.
 - README config table adds `lessonPromptLimit` (default `3`) and `workerEffort` (default `low`); a token-discipline bullet documents the 16 KB prompt cap, delta-only announcements, top-3 lessons and the capability-gated model/effort hints (the host model-selection switch and its authorized list are authoritative; switch off, unauthorized or unsupported → the worker inherits the parent, the run record records the gap, and the task never fails; subagents inherit the parent by default).
 
+## [2.3.0] - 2026-12-08
+
+### Changed
+
+- Align activation model/effort hints with DSH: `startActivation` now receives
+  `agentOptions:{provider?,model?,reasoningEffort?}`; top-level values are never
+  used. DeepSeek effort mapping is none->off and medium->high, prevalidated via
+  `ctx.llm.resolveModelInfo`. The host's session projection / subagent selection
+  policy (session projection first) is enforced by Hive: unauthorized routes are
+  not passed and become a capability gap. After dispatch the child
+  `requestHeader().config` is checked; mismatches become a gap. Disabled,
+  unauthorized, unsupported-provider, resolver-failure and host-rejection paths
+  inherit the parent, log once and never fail the task.
+- Added queen tool `hive_set_model` (provider?, model?, reasoningEffort?) using
+  the calling agent's own `agent.model.select`, validating the route/effort via
+  the LLM runtime; non-queen callers are rejected and the change applies to the
+  next step.
+
+### Tests
+
+- agentOptions shape, none->off/medium->high, unauthorized fallback, header
+  mismatch detection, legal/invalid/non-queen/next-step queen model changes;
+  399 tests pass.
+
 ## [2.2.0] - 2026-12-08
 
 ### Added
@@ -1171,32 +1195,3 @@ without editing code or claiming cards.
 ### Compatibility
 
 - DSH 0.2.2-rc.5: `Agent.followup/steer/inject` and the session-log source-kind rule are
-  the APIs used by the notifier. No DSH change is required.
-- Existing configurations keep working: every new key is defaulted, and
-  `notifyQueen: false` leaves delivery in the pending list.
-
-### Published
-
-- npm: `dsh-hive-runner@0.7.0` on 2026-12-04.
-
-## [0.6.7] - 2026-12-04
-
-### Fixed
-
-- Card workers are now parented to the **queen conversation** — the Session where the
-  panel was initialised and the queen took over. The panel registers that Session id
-  with the supervisor (`POST /api/hive-runner?op=queen { sessionId }`, or the
-  `hiveSupervisor.setQueenSession()` service), and every worker activation uses exactly
-  that parent, so the subagents appear in the user's own queen session instead of a
-  hidden session or an arbitrary live agent.
-- Nothing is dispatched before that registration: the supervisor skips the round and
-  status reports `waiting: no-queen-session` per repository (and at the top level),
-  which is a startup-order hint, not an error. It never falls back to another Session.
-- `status` exposes `queenSessionId` and the workers of each repository keep their
-  `sessionId`/`parentSource: "queen"`; last-run records carry `parentSource: "queen"`
-  as well.
-- Requires `dsh-hive-panel` 0.2.3 or newer: its init/queen activation registers the
-  queen Session and every panel snapshot re-registers it after a plugin restart.
-
-
-### Published

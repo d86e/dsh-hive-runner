@@ -61,6 +61,7 @@ import {
 import { createQueenHiveScopeEnforcer } from './lib/queen-scope.js';
 import { loadOpsPolicy, OPS_ACTIONS, opsDeniedEvent, planOpsAction, runOpsCommand } from './lib/ops.js';
 import { stablePage } from './lib/pagination.js';
+import { selectQueenModel } from './lib/queen-model.js';
 import { createWatchController, readTargetSnapshot } from './lib/watch.js';
 import { createShellRunner } from './lib/shell.js';
 import { auditServices, probePort, serviceStatus } from './lib/services.js';
@@ -139,6 +140,7 @@ export function apply(ctx, config = {}) {
     commands,
     limitFor: (repo, role) => limits.limitFor(repo, role),
     parentProvider: (explicit, repo) => parentProviderImpl(explicit, repo),
+    modelCapability: (repo, card, parent, execOptions) => resolveWorkerModelCapability(repo, card, parent, execOptions),
     onAnomaly: (event) => recordAnomaly(event),
     // A finished worker or a settled card asks for a near-real-time checkpoint
     // check instead of waiting for the next patrol tick.
@@ -336,6 +338,80 @@ export function apply(ctx, config = {}) {
     graceMs: resolved.archReviewGraceMs,
     log,
   });
+
+  /**
+   * Host capability resolver for worker model/effort hints. The switch itself is
+   * never hardcoded here: the session projection wins over the global setting,
+   * and the host's authorized route list is enforced before anything is passed.
+   */
+  async function resolveWorkerModelCapability(repo, card, parent, execOptions = {}) {
+    let allowedModels;
+    let enabled = false;
+    try {
+      const session = parent?.session;
+      const projections = ctx.get('sessionProjections');
+      const policy = session !== undefined && typeof projections?.stateOf === 'function'
+        ? projections.stateOf(session, 'subagentModelSelectionPolicy')
+        : undefined;
+      if (Array.isArray(policy)) {
+        allowedModels = policy;
+        enabled = policy.length > 0;
+      } else {
+        const service = ctx.get('subagentModelSelection');
+        const current = typeof service?.current === 'function' ? service.current() : undefined;
+        enabled = current?.enabled === true;
+        if (enabled && Array.isArray(current.allowedModels)) allowedModels = current.allowedModels;
+      }
+    } catch (error) {
+      return { enabled: false, gapReason: 'model-selection capability read failed: ' + String(error instanceof Error ? error.message : error) };
+    }
+    if (!enabled) return { enabled: false, gapReason: 'model-selection capability disabled' };
+    if (!Array.isArray(allowedModels) || allowedModels.length === 0) {
+      return { enabled: true, modelAllowed: false, gapReason: 'no authorized model routes for this session' };
+    }
+    const requestedModel = typeof card?.model === 'string' && card.model.trim() !== '' ? card.model.trim() : null;
+    let route = null;
+    if (requestedModel !== null) {
+      const requestedProvider = typeof card?.provider === 'string' && card.provider.trim() !== '' ? card.provider.trim() : null;
+      const candidates = allowedModels.filter((entry) => entry?.model === requestedModel
+        && (requestedProvider === null || entry.provider === requestedProvider));
+      if (candidates.length === 0) {
+        return { enabled: true, modelAllowed: false, gapReason: 'model is not in the authorized model list' };
+      }
+      if (candidates.length > 1 && requestedProvider === null) {
+        return { enabled: true, modelAllowed: false, gapReason: 'model is authorized by multiple providers; specify the task provider' };
+      }
+      route = { provider: candidates[0].provider, model: candidates[0].model };
+    } else {
+      try {
+        const current = parent?.model?.current?.() ?? parent?.session?.requestHeader?.()?.config;
+        if (current?.provider !== undefined && current?.model !== undefined) route = { provider: current.provider, model: current.model };
+      } catch {
+        route = null;
+      }
+    }
+    const llm = ctx.get('llm');
+    if (route === null) return { enabled: true, provider: null, model: null, allowedModels };
+    if (llm === undefined || typeof llm.resolveModelInfo !== 'function') {
+      return { enabled: false, gapReason: 'llm runtime is unavailable for effort validation' };
+    }
+    try {
+      const info = await llm.resolveModelInfo(route.provider, route.model, execOptions.signal);
+      const supportedEfforts = Array.isArray(info?.reasoning?.efforts)
+        ? info.reasoning.efforts.map((effort) => effort?.id).filter((id) => typeof id === 'string')
+        : [];
+      return {
+        enabled: true,
+        modelAllowed: true,
+        provider: route.provider,
+        model: requestedModel === null ? null : route.model,
+        supportedEfforts,
+        allowedModels,
+      };
+    } catch (error) {
+      return { enabled: false, gapReason: 'model/effort resolution failed: ' + String(error instanceof Error ? error.message : error) };
+    }
+  }
 
   /** Cross-repo read-only subscriptions (created after the supervisor). */
   let watchController;
@@ -1132,6 +1208,34 @@ export function apply(ctx, config = {}) {
         }) });
       }
       throw new Error('hive_supervisor_control action must be status, pause, resume, queen-off, limits or concurrency');
+    },
+  });
+
+
+  registerTextTool({
+    name: 'hive_set_model',
+    description:
+      'Adjust the current queen session model selection: provider?, model?, reasoningEffort?. '
+      + 'Only the calling queen session is affected; provider/model are required when changing routes. '
+      + 'The live LLM runtime validates the route and its supported reasoning efforts. '
+      + 'The selection is recorded for the next step (applies to new requests, not the current in-flight turn).',
+    parameters: {
+      provider: { type: 'string', description: 'LLM provider id when changing the route.' },
+      model: { type: 'string', description: 'Model id within the provider; must be supplied with provider.' },
+      reasoningEffort: { type: 'string', description: 'Reasoning effort id supported by the selected model.' },
+    },
+    execute: async (args = {}, exec = {}) => {
+      if (!isQueenExec(exec)) throw new Error('hive_set_model 仅女王可用');
+      const llm = ctx.get('llm');
+      const result = await selectQueenModel({
+        agent: exec?.agent,
+        llm,
+        provider: typeof args.provider === 'string' ? args.provider : undefined,
+        model: typeof args.model === 'string' ? args.model : undefined,
+        reasoningEffort: typeof args.reasoningEffort === 'string' ? args.reasoningEffort : undefined,
+        signal: exec?.signal,
+      });
+      return jsonText({ ok: true, ...result, note: '从下一步生效' });
     },
   });
 
