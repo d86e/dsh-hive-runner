@@ -88,6 +88,10 @@ iterations of the plugin before this repository was published.
 - scope/weight top-k, configurable limit, first-run/no-delta omission, delta-only
   announcements, bounded prompt; 381 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@2.3.0` on 2026-12-08.
+
 ## [2.1.1] - 2026-12-07
 
 ### Added
