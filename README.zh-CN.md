@@ -32,6 +32,8 @@
 - 经验是「开工读取、收工写入」的一对：每个任务派发前 supervisor 对每个 scope 路径加仓库根各跑一次 `hive recall`，把去重后的命中结果注入智能体 prompt 顶部；智能体发现真正的新知识用 `hive lesson add` 写回。写经验与读取经验缺一不可，只写不读不会积累。
 - 提交受 merge-on-commit 约束：仓库必须装好 merge-on-commit 的 pre-commit 钩子（`hive init` 会装），只有 HEAD 经过该钩子推进的任务才算 done。
 - 仓库处于 Hive freeze 模式时，非 fix 任务留在看板上，而不是记为失败。
+- **分布式节点。** 有 `.hive/sync.json` 的仓库按 hub 或 worker 节点运行：worker 在每个派发 tick 前跑一次 `hive sync once`；同步失败会拦住该轮的新认领（退避 + `sync-failed` 异常 + `sync_failed` 事件），对端节点由未过期 claim 推导——没有心跳 ref。没有该文件时仓库保持本地单节点（`node: null`）。
+- **合并冲突跟进。** 完成任务的提交里带 merge-on-commit 的 `Merge-Conflict:` / `Conflicted-Paths:` trailer 时，supervisor 建一个去重的 coder 任务解决这些路径（标签 `merge-conflict:<id>`，验收要求标记消失且包构建通过），并记录 `merge_conflict_created` 事件。这是 best-effort，从不阻塞或影响原任务。
 
 ## 智能体会话归属
 
@@ -287,7 +289,7 @@ Hive 视图顶部的 supervisor 状态条显示仓库状态（空闲 / 运行中
 
 并发上限对话框按角色显示：当前上限、正在运行的智能体数、等待名额的任务数。对正在跑的任务，
 面板会显示智能体会话（可直接打开该会话）、开始时间，以及长时间无输出时的
-heartbeat 告警；卡住的任务会在 `cardTimeoutMs`（默认 15 分钟）到点时被 abort 并判失败。
+heartbeat 告警；卡住的任务会在 `cardTimeoutMs`（默认 30 分钟）到点时被 abort 并判失败。
 
 ## 设多少个智能体合适？
 
@@ -308,7 +310,7 @@ heartbeat 告警；卡住的任务会在 `cardTimeoutMs`（默认 15 分钟）�
 | `discoverRoots` | `[]` | 自动发现的扫描根目录；空 = 使用 `repos` 的父目录 |
 | `intervalMs` / `idleBackoffMs` | `30000` / `120000` | 多久找一次活 / 仓库没活时等多久 |
 | `maxConcurrentRepos` | `2` | 同时工作的仓库数 |
-| `cardTimeoutMs` | `900000` | 每个任务的硬超时：到点 abort 智能体并判失败 |
+| `cardTimeoutMs` | `1800000` | 每个任务的硬超时：到点 abort 智能体并判失败 |
 | `heartbeatWarnMs` / `heartbeatIntervalMs` | `300000` / `30000` | 运行中的智能体多久无输出标记 heartbeat 告警 / 检查间隔 |
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | 每角色智能体数的初始值/兜底值 |
 | `defaultRoleConcurrency` | `5` | 未在 `roleConcurrency` 中列出的角色的兜底值 |
@@ -324,6 +326,8 @@ heartbeat 告警；卡住的任务会在 `cardTimeoutMs`（默认 15 分钟）�
 `roleConcurrency` 只是初始值和兜底；面板写入 `.hive/limits.json` 的每仓库数值优先。也可以在这份配置里用绝对路径 key 写仓库级默认值，例如 `{ "/abs/repo": { "coder": 3 } }`。
 
 `hive-tasks` 和 `hive` 默认从 DSH shell 的 `PATH` 解析。PATH 找不到时，supervisor 会把同一条命令用 `npx -y -p <hive-tasks|hive-consensus>` 重试一次；仍然失败时错误里带安装提示（`npm i -g ...` 和该设置的 `tasksBin`/`hiveBin`）。首次使用需要联网让 npx 填充缓存；离线机器请全局安装或把 `tasksBin`/`hiveBin` 固定成绝对路径。DSH 的 shell 服务不可用时插件会直接报错，不会绕过 sandbox。
+
+分布式节点按仓库配置在 `.hive/sync.json`（例如 `{"role":"worker","remote":"git@host:/srv/repo.git","name":"m2"}`），不走插件 config。状态会为那个仓库暴露 `node { name, role, remote, online, lastSyncAt, lastSyncError, peers }`，`hive nodes list` 在 CLI 看到同一份视图。worker 没有可用的 `hive sync` 钩子时报 `hive sync once is not configured` 并拦住派发。
 
 ## 架构
 

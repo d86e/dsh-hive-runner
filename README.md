@@ -60,6 +60,16 @@ the plugin never spawns processes outside the harness.
   done when HEAD moved through that hook.
 - While the repository is in Hive freeze mode, non-fix tasks stay on the board instead of
   failing.
+- **Distributed nodes.** With `.hive/sync.json` a repository runs as a hub or a worker node: a
+  worker runs `hive sync once` before every dispatch tick; a failed sync blocks new claims for
+  that round (backoff, a `sync-failed` anomaly, a `sync_failed` event), and peer nodes are
+  derived from unexpired claims — there is no heartbeat ref. Without the file the repository
+  stays a local single node (`node: null`).
+- **Merge-conflict follow-up.** When a finished task's commit carries merge-on-commit's
+  `Merge-Conflict:` / `Conflicted-Paths:` trailers, the supervisor creates one deduplicated
+  coder task to resolve those paths (tag `merge-conflict:<id>`, acceptance checks the markers
+  are gone and the package build passes) and records a `merge_conflict_created` event. It is
+  best-effort and never blocks or fails the original task.
 
 ## Agent sessions
 
@@ -488,6 +498,12 @@ PATH lookup misses, the supervisor retries the same command once through `npx -y
 access for npx to populate its cache; on an offline machine install the CLIs globally or
 pin `tasksBin`/`hiveBin` to absolute paths. If DSH's shell service is unavailable the
 plugin fails loudly instead of bypassing the sandbox.
+
+Distributed nodes are configured per repository in `.hive/sync.json` — for example
+`{"role":"worker","remote":"git@host:/srv/repo.git","name":"m2"}` — not in the plugin config.
+Status then exposes `node { name, role, remote, online, lastSyncAt, lastSyncError, peers }` for
+that repository, and `hive nodes list` shows the same view from the CLI. A worker without a
+usable `hive sync` hook reports `hive sync once is not configured` and blocks dispatch.
 
 ## Architecture
 
