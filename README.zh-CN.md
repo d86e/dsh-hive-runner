@@ -34,6 +34,11 @@
 - 仓库处于 Hive freeze 模式时，非 fix 任务留在看板上，而不是记为失败。
 - **分布式节点。** 有 `.hive/sync.json` 的仓库按 hub 或 worker 节点运行：worker 在每个派发 tick 前跑一次 `hive sync once`；同步失败会拦住该轮的新认领（退避 + `sync-failed` 异常 + `sync_failed` 事件），对端节点由未过期 claim 推导——没有心跳 ref。没有该文件时仓库保持本地单节点（`node: null`）。
 - **合并冲突跟进。** 完成任务的提交里带 merge-on-commit 的 `Merge-Conflict:` / `Conflicted-Paths:` trailer 时，supervisor 建一个去重的 coder 任务解决这些路径（标签 `merge-conflict:<id>`，验收要求标记消失且包构建通过），并记录 `merge_conflict_created` 事件。这是 best-effort，从不阻塞或影响原任务。
+- **Token 纪律。** worker prompt 最多注入 `lessonPromptLimit`（默认 3）条 scope 匹配的经验，
+  公告只带上次运行以来的增量，整份 prompt 有 16 KB 上限；worker 的 effort 默认 `low`
+  （`workerEffort`）：显式 `none`/`off` 会降低，只有显式 `high`/`max` 才会提高，不支持的级别
+  降到最近支持的级别（只记一次日志；解析结果写进 run record）。provider 激活接线尚待落地。见 hive
+  [docs/OPERATIONS.md](https://github.com/d86e/hive/blob/main/docs/OPERATIONS.md)。
 
 ### 跨仓只读订阅
 
@@ -326,6 +331,8 @@ heartbeat 告警；卡住的任务会在 `cardTimeoutMs`（默认 30 分钟）�
 | `intervalMs` / `idleBackoffMs` | `30000` / `120000` | 多久找一次活 / 仓库没活时等多久 |
 | `maxConcurrentRepos` | `2` | 同时工作的仓库数 |
 | `cardTimeoutMs` | `1800000` | 每个任务的硬超时：到点 abort 智能体并判失败 |
+| `lessonPromptLimit` | `3` | 单个 worker prompt 注入的 scope 匹配经验上限（按权重取 top-k） |
+| `workerEffort` | `low` | 任务没有显式 `effort` 提示时的推理级别；显式 `none`/`off` 会降低，只有显式 `high`/`max` 才会提高，不支持的级别会降到最近支持的级别 |
 | `heartbeatWarnMs` / `heartbeatIntervalMs` | `300000` / `30000` | 运行中的智能体多久无输出标记 heartbeat 告警 / 检查间隔 |
 | `roleConcurrency` | `{ coder: 5, tester: 5 }` | 每角色智能体数的初始值/兜底值 |
 | `defaultRoleConcurrency` | `5` | 未在 `roleConcurrency` 中列出的角色的兜底值 |
