@@ -7,6 +7,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.0.3] - 2026-12-07
+
+### Added
+
+- **Distributed node mode.** With `.hive/sync.json`, a worker runs `hive sync once`
+  before each dispatch tick; a failed sync blocks new claims for that round (live
+  workers continue) and is surfaced in status/anomaly/events. Without sync.json the
+  runner keeps local single-node behavior.
+- Node liveness is lease-derived: peers come from claimed leases (owner, tasks,
+  lastActivity, online); no heartbeat blob, and expired leases remain authoritative
+  for hub claim recovery.
+- **Merge-conflict follow-up tasks.** A `Merge-Conflict:` commit trailer creates a
+  durable `merge_conflict_created` event and one coder follow-up task
+  (`解决合并冲突：<first path>`) with the `Conflicted-Paths` scope and an
+  anti-conflict-marker + build acceptance; duplicates are deduped and follow-up
+  failures never block the original done record.
+- Status exposes `node { name, role, remote, online, lastSyncAt, lastSyncError, peers }`;
+  the default worker timeout is 30 minutes (configurable).
+
+### Tests
+
+- 364 tests pass, including node sync/lease peers and merge-conflict follow-ups.
 ## [2.0.0] - 2026-12-07
 
 ### Added
