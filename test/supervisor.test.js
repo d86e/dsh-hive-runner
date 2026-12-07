@@ -1353,3 +1353,93 @@ test('dispatch honours min(cap, runtime)', async () => {
   await tick;
   assert.equal(starts.length, 3, 'completion refills the single slot');
 });
+
+const SYNC_JSON = path.join('.hive', 'sync.json');
+function writeNodeSync(repo, config) {
+  fs.mkdirSync(path.join(repo, '.hive'), { recursive: true });
+  fs.writeFileSync(path.join(repo, SYNC_JSON), JSON.stringify(config, null, 2) + '\n');
+}
+
+test('without sync.json the supervisor keeps local single-node behaviour', async () => {
+  const repo = tempRepo();
+  try {
+    let syncCalls = 0;
+    const h = harness({ repo, syncOnce: async () => { syncCalls += 1; } });
+    await h.supervisor.tick();
+    assert.equal(syncCalls, 0);
+    assert.equal((h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node, null);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a worker syncs once before every tick and reports node status', async () => {
+  const repo = tempRepo();
+  try {
+    writeNodeSync(repo, { v: 1, role: 'worker', name: 'm2', remote: 'git@hub:panel.git' });
+    const calls = [];
+    const h = harness({
+      repo,
+      syncOnce: async (target) => { calls.push(target); },
+      ready: { [repo]: [] },
+    });
+    await h.supervisor.tick();
+    assert.deepEqual(calls, [repo]);
+    const node = (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
+    assert.equal(node.name, 'm2');
+    assert.equal(node.role, 'worker');
+    assert.equal(node.remote, 'git@hub:panel.git');
+    assert.equal(node.online, true);
+    assert.equal(typeof node.lastSyncAt, 'string');
+    assert.equal(node.lastSyncError, null);
+    assert.deepEqual(node.peers, []);
+    await h.supervisor.tick();
+    assert.equal(calls.length, 2, 'sync runs every tick');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a failed worker sync blocks new claims for that round but keeps the heartbeat', async () => {
+  const repo = tempRepo();
+  try {
+    writeNodeSync(repo, { v: 1, role: 'worker', name: 'm3', remote: 'git@hub:panel.git' });
+    const h = harness({
+      repo,
+      ready: { [repo]: [card('c1')] },
+      syncOnce: async () => { throw new Error('remote unreachable'); },
+    });
+    await h.supervisor.tick();
+    assert.equal(h.runCards.length, 0, 'no new task is claimed while sync is down');
+    const node = (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
+    assert.match(node.lastSyncError, /remote unreachable/);
+    assert.ok(fs.existsSync(path.join(repo, '.hive', 'nodes', 'm3.json')));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a hub writes its own heartbeat and status exposes node peers', async () => {
+  const repo = tempRepo();
+  try {
+    writeNodeSync(repo, { v: 1, role: 'hub', name: 'hub-1', remote: 'git@hub:panel.git' });
+    const h = harness({ repo });
+    await h.supervisor.tick();
+    const nodeFile = path.join(repo, '.hive', 'nodes', 'hub-1.json');
+    assert.ok(fs.existsSync(nodeFile));
+    const node = (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
+    assert.equal(node.name, 'hub-1');
+    assert.equal(node.role, 'hub');
+    assert.equal(node.online, true);
+    assert.equal(node.lastSyncError, null);
+
+    fs.writeFileSync(path.join(repo, '.hive', 'nodes', 'w1.json'), JSON.stringify({
+      v: 1, name: 'w1', role: 'worker', remote: 'git@hub:panel.git',
+      heartbeatAt: new Date().toISOString(), ttlSec: 90,
+    }));
+    const withPeer = (h.supervisor.status().repos.find((entry) => entry.repo === repo) || {}).node;
+    assert.ok(withPeer.peers.some((peer) => peer.name === 'w1' && peer.online === true));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

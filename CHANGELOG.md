@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [1.0.42] - 2026-12-07
+
+### Added
+
+- Distributed node mode from `<repo>/.hive/sync.json`: a worker runs the configured
+  `hive sync once` before each dispatch tick and writes a local node heartbeat; a
+  hub writes its own heartbeat without worker sync.
+- A failed sync blocks new claims for that round (existing workers continue) and
+  is recorded in status/anomaly/events, while the heartbeat remains writable.
+- Status exposes `node { name, role, remote, online, lastSyncAt, lastSyncError,
+  peers }`; without sync.json the repository keeps local single-node behaviour.
+- 363 tests pass.
+
 ## [1.0.41] - 2026-12-07
 
 ### Added
@@ -1149,23 +1162,3 @@ without editing code or claiming cards.
   `git commit`, and tells the worker that a hook warning about the missing
   variable is an environment error rather than success.
 - The runner detects that hook warning in the worker output and raises the
-  deferrable `hive/no-hive-agent-env` environment error: the repository backs
-  off and reports `environmentError`; the card is not marked done/failed and no
-  auto-pause counts.
-
-## [0.6.1] - 2026-12-04
-
-### Fixed
-
-- `hive guard` now runs with the same `--agent` identity as `hive claim`.
-  Previously guard used a stable/toolguard identity, so it could be denied by the
-  claim's own leases ("README.md — dsh holds it"). Guard denials are now split:
-  a scope held by our own claim identity is allowed and renewed instead of
-  failing the card, while a scope held by another agent still fails only that
-  card with the holder information.
-- `hive release` and `hive renew` also pass the claim identity, so lease cleanup
-  no longer depends on the shell environment's `HIVE_AGENT`.
-
-### Published
-
-- npm: `dsh-hive-runner@0.6.1` on 2026-12-04.

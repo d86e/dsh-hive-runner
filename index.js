@@ -360,6 +360,8 @@ export function apply(ctx, config = {}) {
     runCard: runner.runCard,
     preflight: runner.preflight,
     activeRuns: (repo) => runner.activeRuns(repo),
+    // Distributed worker mode: each tick runs the configured `hive sync once`.
+    syncOnce: (repo, options) => commands.syncOnce(repo, options),
     resolveQueenRepo: (sessionId) => {
       const agent = ctx.get('agents')?.get?.(sessionId);
       return resolveQueenBoundaryCwd(agent, agent?.session);
