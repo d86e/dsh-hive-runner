@@ -30,6 +30,10 @@ iterations of the plugin before this repository was published.
 
 - Node sync per tick, failed sync blocks dispatch, lease-derived peers (online/expired/
   none), Merge-Conflict trailer task/event/dedup, timeout defaults; 364 tests pass.
+### Published
+
+- npm: `dsh-hive-runner@2.0.0` on 2026-12-07.
+
 ## [1.0.43] - 2026-12-07
 
 ### Fixed
