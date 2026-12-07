@@ -62,6 +62,7 @@ import { createQueenHiveScopeEnforcer } from './lib/queen-scope.js';
 import { loadOpsPolicy, OPS_ACTIONS, opsDeniedEvent, planOpsAction, runOpsCommand } from './lib/ops.js';
 import { stablePage } from './lib/pagination.js';
 import { selectQueenModel } from './lib/queen-model.js';
+import { TaskIndexCache } from './lib/task-cache.js';
 import { createWatchController, readTargetSnapshot } from './lib/watch.js';
 import { createShellRunner } from './lib/shell.js';
 import { auditServices, probePort, serviceStatus } from './lib/services.js';
@@ -113,6 +114,17 @@ export function apply(ctx, config = {}) {
   // lookups/npx fallbacks happen only when the binary is actually missing.
   const binStatus = resolveBins(resolved);
   const commands = createCommands({ ctx, config: resolved });
+  const taskIndexCache = new TaskIndexCache({
+    readSha: async (repo) => {
+      const sha = (await commands.gitRead(repo, ['rev-parse', '--verify', 'refs/hive/v1/tasks'])).trim();
+      return sha === '' ? null : sha;
+    },
+    load: (repo, options) => commands.list(repo, {}, options),
+  });
+  const readyCache = new TaskIndexCache({
+    readSha: (repo) => taskIndexCache.readSha(repo),
+    load: (repo, options) => runner.listReady(repo, options),
+  });
   const limits = new RepoLimits({
     roleConcurrency: resolved.roleConcurrency,
     repoRoleConcurrency: resolved.repoRoleConcurrency,
@@ -432,11 +444,12 @@ export function apply(ctx, config = {}) {
     discover: resolved.autoDiscover
       ? () => discoverRepos({ roots: resolved.discoverRoots, depth: resolved.discoverDepth })
       : undefined,
-    listReady: runner.listReady,
-    listAll: (repo, options = {}) => commands.list(repo, {}, options),
+    listReady: (repo, options = {}) => readyCache.get(repo, options),
+    listAll: (repo, options = {}) => taskIndexCache.get(repo, options),
     recoverOrphans: runner.recoverOrphans,
     reconcileClaims: runner.reconcileClaims,
     runCard: runner.runCard,
+    claimBatch: (repo, cards, options) => runner.claimCards(repo, cards, options),
     preflight: runner.preflight,
     activeRuns: (repo) => runner.activeRuns(repo),
     watches: (repo) => watchController?.status(repo) ?? [],
@@ -455,7 +468,10 @@ export function apply(ctx, config = {}) {
     pauseWorkers: (repo, reason) => runner.pauseWorkers(repo, reason),
     abortWorker: (repo, cardId, reason) => runner.abortCard(repo, cardId, reason),
     claimAgent: resolved.agent,
-    listClaimed: (repo, options) => commands.list(repo, { state: 'claimed' }, options),
+    listClaimed: async (repo, options) => {
+      const tasks = await taskIndexCache.get(repo, options);
+      return tasks.filter((task) => task?.state === 'claimed');
+    },
     readMode: (repo) => commands.mode(repo),
     onAnomaly: (event) => recordAnomaly(event),
     onGateChange: (event) => {

@@ -1471,3 +1471,37 @@ test('status exposes cross-repo watches from the controller', async () => {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('a round claims ready tasks in one batch call', async () => {
+  const claimCalls = [];
+  const h = harness({
+    ready: { [REPO]: [card('c1'), card('c2'), card('c3')] },
+    claimBatch: async (repo, cards) => {
+      claimCalls.push(cards.map((entry) => entry.id));
+      return new Set(cards.map((entry) => entry.id));
+    },
+  });
+  await h.supervisor.tick();
+  assert.equal(claimCalls.length, 1, 'one CAS batch per round');
+  assert.deepEqual(claimCalls[0], ['c1', 'c2', 'c3']);
+  assert.deepEqual(h.runCards.map((entry) => entry.id), ['c1', 'c2', 'c3']);
+});
+
+test('partial batch claim only dispatches the claimed ids', async () => {
+  const h = harness({
+    ready: { [REPO]: [card('c1'), card('c2'), card('c3')] },
+    claimBatch: async () => new Set(['c1', 'c3']),
+  });
+  await h.supervisor.tick();
+  assert.deepEqual(h.runCards.map((entry) => entry.id), ['c1', 'c3']);
+});
+
+test('a failed batch claim falls back to per-card dispatch without failing the round', async () => {
+  const h = harness({
+    ready: { [REPO]: [card('c1'), card('c2')] },
+    claimBatch: async () => { throw new Error('claim-many unavailable'); },
+  });
+  const result = await h.supervisor.tick();
+  assert.equal(result[0].error, undefined);
+  assert.deepEqual(h.runCards.map((entry) => entry.id), ['c1', 'c2']);
+});

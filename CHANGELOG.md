@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.0] - 2026-12-08
+
+### Changed
+
+- A dispatch round claims all ready ids in one `hive-tasks claim-many` CAS;
+  results are processed per id and partial failures stay pending. A batch
+  failure falls back to the existing per-card claim path.
+- The runner caches the task board and ready queries by
+  `refs/hive/v1/tasks` SHA; board/lease queries reuse the cache until the ref
+  moves, and repositories without the ref/index fall back to the loader.
+  Dispatch, concurrency, lease and dedupe semantics are unchanged.
+
+### Tests
+
+- one batch claim per round, partial success, batch-failure fallback, cache
+  hit/miss/invalidation and no-index fallback; 406 tests pass.
+
 ## Unreleased
 
 ### Documentation
@@ -1178,34 +1195,3 @@ without editing code or claiming cards.
   reports auto-paused repositories, stalled heartbeats and workers past their deadline;
   it delivers only when something is pending. `anomalyDebounceMs`/`anomalyMax` bound the
   digest queue.
-- **Queen tool surface.** `hive_tasks` (list/show/add/reopen/retry/rm, with the last-run
-  record), `hive_arch_review`, `hive_events`, `hive_lesson_add`, `hive_recall`,
-  `hive_roles`, `hive_supervisor_control` (pause/resume/limits), `hive_anomalies`
-  (list/ack/patrol) and `hive_intervene`.
-- **Gate pipeline.** Cards tagged `gate:group` dispatch only when every base card is
-  done, `gate:overall` only when every group gate is done; status exposes
-  `gate.phase`/`releaseReady` and reports `no-overall` when a repository does not
-  declare a release gate. Manual `hive_run_round` obeys the same order.
-- **Architecture-review audit.** A done card without an `arch_review` event older than
-  `archReviewGraceMs` (default 10 minutes) becomes an `arch-review-missing` anomaly
-  (warning + pending digest).
-- **Interventions.** `hive_intervene` records `queen_intervention { card, action, reason }`
-  for reopen/split/reassign/pause/fail/guide/remove/rebuild/escalate; a deletion stores
-  the removed card's title/state/scope in the event, a rebuild is limited to two per card,
-  and more than three interventions on one stuck card write `queen_escalation` and raise
-  the red-flag anomaly.
-- New tools are allowlisted through fixed argv templates: `hive-tasks
-  list/add/reopen/retry/rm` (add supports an optional `--draft`), `hive lesson add`,
-  `hive roles list/add/rm` (umbrella `@d86e/hive`, `rolesBin`).
-
-### Changed
-
-- Reopen reasons are rendered at the top of the retried worker prompt as
-  `## Queen guidance for this attempt`.
-- Status adds `pendingAnomalies` and the per-repository `gate` snapshot; the HTTP route
-  adds `GET ?op=pending` and `POST ?op=ack`.
-- Commands never forward `--force` for the queen's `rm`.
-
-### Compatibility
-
-- DSH 0.2.2-rc.5: `Agent.followup/steer/inject` and the session-log source-kind rule are

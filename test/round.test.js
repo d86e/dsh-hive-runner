@@ -53,6 +53,10 @@ function makeCommands(overrides = {}) {
         calls.push(['claim', id, options]);
         return { exitCode: overrides.claimExit ?? 0, stdout: '', stderr: overrides.claimStderr ?? '' };
       },
+      async claimMany(repo, ids, options) {
+        calls.push(['claimMany', repo, ids, options]);
+        return overrides.claimManyResult ?? { claimed: ids.map((id) => ({ id })), failed: [] };
+      },
       async show(repo, id) {
         calls.push(['show', id]);
         if (overrides.shownById !== undefined) return overrides.shownById[id] ?? null;
@@ -2049,4 +2053,15 @@ test('the dispatched child request header is checked against the requested route
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('the runner claims a round in one claim-many call with per-id results', async () => {
+  const { commands, calls } = makeCommands({ claimManyResult: { claimed: [{ id: 'c1' }, { id: 'c3' }], failed: [{ id: 'c2' }] } });
+  const { ctx } = makeCtx();
+  const runner = makeRunner({ ctx, config: baseConfig(), commands });
+  const claimed = await runner.claimCards(REPO, [card('c1'), card('c2'), card('c3')], { agent: 'dsh' });
+  assert.deepEqual([...claimed], ['c1', 'c3']);
+  const call = calls.filter(([name]) => name === 'claimMany');
+  assert.equal(call.length, 1);
+  assert.deepEqual(call[0][2], ['c1', 'c2', 'c3']);
 });
