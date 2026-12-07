@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.1] - 2026-12-08
+
+### Fixed
+
+- Cross-repository anomaly leakage: before a queen digest is generated, each
+  entry is checked against the receiving queen session's repository; entries
+  from another repository are omitted entirely (no count/ID/task name).
+- `hive_anomalies list` filters a queen session to its own repository (an
+  explicit `repo` argument remains available); `ack` only marks that filtered
+  set. The feed gained repository-scoped list/pending/count/markDelivered.
+- When the queen repository cannot be resolved, the legacy behaviour is kept
+  and a warning is logged.
+
+### Tests
+
+- cross-repo entries excluded from digest/list/count/ack, same-repo delivery,
+  repository-scoped feed filtering; 409 tests pass.
+
 ## [2.4.0] - 2026-12-08
 
 ### Changed
@@ -1187,15 +1205,3 @@ act on, and the plugin gives her the tools to order, triage, review and govern t
 without editing code or claiming cards.
 
 ### Added
-
-- **Queen message injection.** Supervision events (`card-failed`, `card-timeout`,
-  `heartbeat-warn`, `worker-aborted`, `round-failed`, `auto-paused`,
-  `environment-error`) are coalesced into one digest and injected into the registered
-  queen Session through DSH's public Agent inbox
-  (`agent.followup({ id, role: 'user', content, source: { kind: 'hive-runner' } })`;
-  `steer`/`inject` fallbacks). A healthy swarm delivers nothing; when no queen Session is
-  live the digest stays in a pending list.
-- **Queen patrol.** `patrolMs` (default 5 minutes) re-reads the supervisor status and
-  reports auto-paused repositories, stalled heartbeats and workers past their deadline;
-  it delivers only when something is pending. `anomalyDebounceMs`/`anomalyMax` bound the
-  digest queue.

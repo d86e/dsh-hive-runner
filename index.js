@@ -174,6 +174,7 @@ export function apply(ctx, config = {}) {
   // Anomaly feed: supervision events for the queen, coalesced and delivered as
   // one digest. `patrol` is assigned after the supervisor exists.
   const anomalies = createAnomalyFeed({ max: resolved.anomalyMax });
+  let anomalyRepoWarned = false;
   /** @type {ReturnType<typeof createPatrol> | undefined} */
   let patrol;
   /** @type {ReturnType<typeof createCheckpointController> | undefined} */
@@ -511,6 +512,10 @@ export function apply(ctx, config = {}) {
     digestRateLimitMs: 10 * 60_000,
     // Every patrol also audits done cards for a missing architecture review.
     watchTick: () => watchController.tick(),
+    queenRepoFor: (repo) => {
+      const sessionId = supervisor.queenFor(repo);
+      return sessionId === null ? null : supervisor.queenRepoForSession(sessionId);
+    },
     inspect: async () => {
       let repos = [];
       try {
@@ -1444,28 +1449,39 @@ export function apply(ctx, config = {}) {
   registerTextTool({
     name: 'hive_anomalies',
     description:
-      'Read or acknowledge the supervisor anomaly digest queue. action=list returns the pending items '
+      'Read or acknowledge the supervisor anomaly digest queue. A queen session only sees its own repository unless an explicit repo is passed. action=list returns the pending items '
       + '(kind, repo, task, detail, count, deliveredAt); action=ack marks ids delivered; '
       + 'action=patrol runs one audit tick now (reports auto-paused repositories, stalled heartbeats, '
       + 'workers past their deadline) and returns the delivery result. The supervisor injects the same digest '
       + 'into the registered queen Session; entries stay pending while no queen Session is live.',
     parameters: {
       action: { type: 'string', enum: ['list', 'ack', 'patrol'], description: 'list | ack | patrol.' },
+      repo: { type: 'string', description: 'Filter to one repository (queen sessions default to their own repository).' },
       ids: { type: 'array', items: { type: 'string' }, description: 'ack: anomaly ids to mark delivered.' },
       all: { type: 'boolean', description: 'list: include already delivered items.' },
       limit: { type: 'number', description: 'list: maximum entries.' },
     },
-    execute: async (args = {}) => {
+    execute: async (args = {}, exec = {}) => {
       const action = String(args.action ?? 'list');
+      let filterRepo = typeof args.repo === 'string' && args.repo.trim() !== '' ? args.repo.trim() : undefined;
+      if (filterRepo === undefined && isQueenExec(exec)) {
+        const sessionId = exec?.agent?.session?.id;
+        const queenRepo = supervisor.queenRepoForSession(sessionId);
+        if (queenRepo !== null) filterRepo = queenRepo;
+        else if (!anomalyRepoWarned) {
+          anomalyRepoWarned = true;
+          log('warn', 'queen anomaly repository unknown; keeping legacy cross-repo visibility');
+        }
+      }
       if (action === 'list') {
         return jsonText({
-          pending: anomalies.pendingCount(),
-          items: anomalies.list({ pendingOnly: args.all !== true, limit: args.limit }),
+          pending: anomalies.pendingCount(filterRepo),
+          items: anomalies.list({ pendingOnly: args.all !== true, limit: args.limit, repo: filterRepo }),
         });
       }
       if (action === 'ack') {
         if (!Array.isArray(args.ids) || args.ids.length === 0) throw new Error('hive_anomalies ack needs ids');
-        return jsonText({ ok: true, changed: anomalies.markDelivered(args.ids) });
+        return jsonText({ ok: true, changed: anomalies.markDelivered(args.ids, undefined, { repo: filterRepo }) });
       }
       if (action === 'patrol') return jsonText({ ok: true, ...(await patrol.patrol()) });
       throw new Error('hive_anomalies action must be list, ack or patrol');

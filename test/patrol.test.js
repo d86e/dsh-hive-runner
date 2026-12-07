@@ -307,3 +307,44 @@ test('the patrol suggests restoring runtime only after 10 minutes of pending wor
   await patrol.patrol();
   assert.equal(notifier.digests.length, 1, 'the same hint is not repeated');
 });
+test('cross-repo anomalies never enter another queen digest', async () => {
+  const feed = createAnomalyFeed({ now: () => 1000 });
+  feed.push({ kind: 'worker-aborted', repo: '/repos/panel', cardId: 'restart-service-dev-740e' });
+  feed.push({ kind: 'card-failed', repo: '/repos/zt', cardId: 'zt-1' });
+  const notifier = fakeNotifier();
+  const supervisor = fakeSupervisor({ repos: [] });
+  const patrol = createPatrol({
+    supervisor,
+    feed,
+    notifier,
+    queenRepoFor: (repo) => (repo === '/repos/panel' ? '/repos/zt' : '/repos/zt'),
+    compact: false,
+    now: () => 1000,
+  });
+  const result = await patrol.flushPending();
+  assert.equal(result.delivered, true);
+  assert.equal(notifier.digests.length, 1);
+  assert.match(notifier.digests[0], /zt-1/);
+  assert.equal(notifier.digests[0].includes('panel'), false);
+  assert.equal(notifier.digests[0].includes('restart-service-dev-740e'), false);
+  assert.equal(feed.pending('/repos/panel').length, 1, 'foreign anomaly stays pending for its own queen');
+  assert.equal(feed.pending('/repos/zt').length, 0);
+});
+
+test('same-repo anomalies are delivered normally', async () => {
+  const feed = createAnomalyFeed({ now: () => 1000 });
+  feed.push({ kind: 'card-failed', repo: '/repos/zt', cardId: 'zt-2' });
+  const notifier = fakeNotifier();
+  const patrol = createPatrol({
+    supervisor: fakeSupervisor({ repos: [] }),
+    feed,
+    notifier,
+    queenRepoFor: () => '/repos/zt',
+    compact: false,
+    now: () => 1000,
+  });
+  await patrol.flushPending();
+  assert.equal(notifier.digests.length, 1);
+  assert.match(notifier.digests[0], /zt-2/);
+  assert.equal(feed.pendingCount(), 0);
+});

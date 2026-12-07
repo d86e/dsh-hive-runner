@@ -85,3 +85,15 @@ test('labelOf handles a minimal entry', () => {
   assert.equal(labelOf({ kind: 'round-failed' }), 'round-failed');
   assert.equal(labelOf(null), '');
 });
+test('anomaly feed can filter list/pending/ack by repository', () => {
+  const feed = createAnomalyFeed({ now: () => 1000 });
+  const panel = feed.push({ kind: 'worker-aborted', repo: '/repos/panel', cardId: 'p-1' });
+  const zt = feed.push({ kind: 'worker-aborted', repo: '/repos/zt', cardId: 'z-1' });
+  assert.deepEqual(feed.list({ repo: '/repos/zt' }).map((entry) => entry.id), [zt.id]);
+  assert.deepEqual(feed.pending('/repos/zt').map((entry) => entry.id), [zt.id]);
+  assert.equal(feed.pendingCount('/repos/zt'), 1);
+  assert.equal(feed.markDelivered([panel.id], undefined, { repo: '/repos/zt' }), 0);
+  assert.equal(feed.pendingCount('/repos/zt'), 1);
+  assert.equal(feed.markDelivered([zt.id], undefined, { repo: '/repos/zt' }), 1);
+  assert.equal(feed.pendingCount('/repos/zt'), 0);
+});
