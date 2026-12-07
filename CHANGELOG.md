@@ -25,6 +25,10 @@ iterations of the plugin before this repository was published.
 - trailer creates task + event, no trailer creates nothing, duplicate skipped,
   event fields include task/paths/commit/follow-up id; 359 tests pass.
 
+### Published
+
+- npm: `dsh-hive-runner@1.0.41` on 2026-12-07.
+
 ## [1.0.40] - 2026-12-06
 
 ### Changed
