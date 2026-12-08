@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.2] - 2026-12-08
+
+### Fixed
+
+- A long-running worker no longer blocks the whole repository round: the drain
+  runs in the background and returns after the initial dispatch window, while
+  top-up ticks continue claiming other ready roles against the same per-role
+  limits. Locally launched workers are tracked independently of the injected
+  `activeRuns`, and a per-round dispatched-id set prevents duplicate top-up
+  claims. Each task still settles its own run record; claim CAS, per-role caps,
+  leases and dedupe semantics are unchanged.
+
+### Tests
+
+- long coder + tester top-up, full-capacity no over-dispatch, duplicate task
+  suppression, capacity retry; 412 tests pass.
+
 ## [2.4.1] - 2026-12-08
 
 ### Fixed
@@ -1187,25 +1204,3 @@ iterations of the plugin before this repository was published.
 ### Changed
 
 - `hive_intervene split` now uses the native atomic split (the original is superseded, not
-  reopened); `reassign`/`rebuild` keep their create-and-reopen/remove semantics.
-
-## [Unreleased]
-
-### Documentation
-
-- Aligned `README.md`, `README.zh-CN.md`, `SPEC.md`, `docs/DESIGN.md`, `CONTRIBUTING.md`
-  and `SECURITY.md` with the 0.7 code: task/agent terminology, queen-session parenting
-  rules, the panel's agent-concurrency and resume controls, intervention/arch-review
-  event shapes, the Node 22.19 floor and the current test count. No behaviour change.
-
-### Published
-
-- npm: `dsh-hive-runner@0.8.0` on 2026-12-04.
-
-## [0.7.0] - 2026-12-04
-
-The queen becomes a coordinator: the supervisor now feeds her the anomalies she has to
-act on, and the plugin gives her the tools to order, triage, review and govern the swarm
-without editing code or claiming cards.
-
-### Added

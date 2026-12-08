@@ -1505,3 +1505,67 @@ test('a failed batch claim falls back to per-card dispatch without failing the r
   assert.equal(result[0].error, undefined);
   assert.deepEqual(h.runCards.map((entry) => entry.id), ['c1', 'c2']);
 });
+
+test('a long coder task no longer blocks tester dispatch: background round + top-up', async () => {
+  const ready = { [REPO]: [card('c1', 'coder')] };
+  const starts = [];
+  let release;
+  const h = harness({
+    ready,
+    runCard: async ({ card: task }) => {
+      starts.push(task.id);
+      if (task.id === 'c1') await new Promise((resolve) => { release = resolve; });
+      return { id: task.id, state: 'done' };
+    },
+  });
+  await h.supervisor.tick();
+  assert.deepEqual(starts, ['c1']);
+  ready[REPO].push(card('t1', 'tester'));
+  await h.supervisor.tick();
+  for (let attempt = 0; attempt < 100 && !starts.includes('t1'); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.ok(starts.includes('t1'), 'tester runs while the coder worker is still alive');
+  assert.equal(h.status().inFlight, true, 'the repository round remains open for top-ups');
+  release();
+});
+
+test('a full coder capacity does not over-dispatch during top-up', async () => {
+  const ready = { [REPO]: [card('c1', 'coder')] };
+  const starts = [];
+  let release;
+  const h = harness({
+    ready,
+    roleConcurrency: { coder: 1, tester: 5 },
+    runCard: async ({ card: task }) => {
+      starts.push(task.id);
+      await new Promise((resolve) => { release = release ?? resolve; });
+      return { id: task.id, state: 'done' };
+    },
+  });
+  await h.supervisor.tick();
+  ready[REPO].push(card('c2', 'coder'));
+  await h.supervisor.tick();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(starts, ['c1'], 'coder cap=1 is respected by top-up');
+  release();
+});
+
+test('top-up never dispatches the same task twice', async () => {
+  const ready = { [REPO]: [card('c1', 'coder')] };
+  const starts = [];
+  let release;
+  const h = harness({
+    ready,
+    runCard: async ({ card: task }) => {
+      starts.push(task.id);
+      await new Promise((resolve) => { release = release ?? resolve; });
+      return { id: task.id, state: 'done' };
+    },
+  });
+  await h.supervisor.tick();
+  ready[REPO].push(card('c1', 'coder'), card('t1', 'tester'));
+  await h.supervisor.tick();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(starts.filter((id) => id === 'c1').length, 1);
+  assert.ok(starts.includes('t1'));
+  release();
+});
