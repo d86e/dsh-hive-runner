@@ -28,6 +28,20 @@ it; it keeps working as long as DSH is running. Agents are DSH subagents, and ev
 call goes through DSH's own shell seam, so the work stays inside the deployment sandbox:
 the plugin never spawns processes outside the harness.
 
+## At a glance
+
+![Hive panel preview](docs/hive-panel.svg)
+
+*The Hive tab this supervisor feeds — board lanes, queen chat and the prompt (layout preview).*
+
+| | |
+| --- | --- |
+| **Install** | `dsh plugin --profile desktop add dsh-hive-panel dsh-hive-runner`, or add both packages by name from the DSH Desktop plugin menu |
+| **Supported profiles** | `desktop` (DSH Desktop) and CLI profiles such as `web`; one supervisor runs per DSH host |
+| **License** | MIT |
+| **Permissions** | dispatches DSH subagents and runs Hive commands through DSH's shell seam — no processes outside the harness; scoped to the configured repositories (git refs, `.hive/`); network only when the shell resolves a missing Hive CLI via `npx` |
+| **Compatibility** | DSH 0.2.2-rc.5; Node ≥ 22.19; per-role limits are shared with the panel (needs `dsh-hive-panel`) |
+
 ## What it does
 
 - For every configured repository it reads the ready tasks and dispatches one DSH

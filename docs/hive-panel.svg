@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="720" viewBox="0 0 1180 720" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1180" height="720" fill="#0f1115"/>
+  <rect x="0" y="0" width="1180" height="56" fill="#161a22"/>
+  <text x="24" y="35" fill="#e6e9ef" font-size="18" font-weight="600">Hive · 蜂群</text>
+  <text x="930" y="35" fill="#8b93a7" font-size="14">supervisor running · 3 agents</text>
+  <g font-size="14">
+    <rect x="24" y="76" width="1132" height="332" rx="10" fill="#12161d" stroke="#232a36"/>
+    <text x="44" y="106" fill="#9aa3b8">pending 4</text>
+    <text x="330" y="106" fill="#9aa3b8">In progress 2</text>
+    <text x="616" y="106" fill="#9aa3b8">done 5</text>
+    <text x="902" y="106" fill="#9aa3b8">failed 1</text>
+    <line x1="314" y1="88" x2="314" y2="396" stroke="#232a36"/>
+    <line x1="600" y1="88" x2="600" y2="396" stroke="#232a36"/>
+    <line x1="886" y1="88" x2="886" y2="396" stroke="#232a36"/>
+    <text x="44" y="142" fill="#d7dce7">Add pagination</text>
+    <text x="44" y="176" fill="#d7dce7">Check empty states</text>
+    <text x="44" y="210" fill="#d7dce7">Audit CSV importer</text>
+    <text x="330" y="142" fill="#8fd18f">Verify settings</text>
+    <text x="330" y="176" fill="#8fd18f">Split release checklist</text>
+    <text x="616" y="142" fill="#6fa8ff">Refactor scheduler</text>
+    <text x="902" y="142" fill="#e08f8f">Fix token refresh</text>
+  </g>
+  <g font-size="14">
+    <rect x="24" y="428" width="1132" height="236" rx="10" fill="#12161d" stroke="#232a36"/>
+    <text x="44" y="458" fill="#8b93a7">Queen</text>
+    <text x="44" y="492" fill="#c9d1e0">You  ship the release checklist</text>
+    <text x="44" y="526" fill="#c9d1e0">Queen  Split into two cards with their own acceptance;</text>
+    <text x="44" y="552" fill="#c9d1e0">next round dispatches them and I report back.</text>
+    <rect x="44" y="592" width="1092" height="44" rx="8" fill="#0c0f14" stroke="#232a36"/>
+    <text x="60" y="620" fill="#5f6779">/ commands · tab focus · enter send</text>
+  </g>
+</svg>

@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.3] - 2026-12-09
+
+### Documentation
+
+- README gains an "At a glance" block: install command, supported profiles, license, permissions
+  and compatibility in one table, plus a panel layout preview image.
+
 ## [2.4.2] - 2026-12-08
 
 ### Fixed

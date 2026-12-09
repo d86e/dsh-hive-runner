@@ -19,6 +19,20 @@
 
 **dsh-hive-runner** 把这个循环常驻进 DSH：supervisor 活在 DSH 宿主进程里（不在浏览器 tab 里），关掉面板或窗口都照常工作，只要 DSH 还在运行。每个任务由一个 DSH 子智能体执行，所有命令都走 DSH 自己的 shell 执行层，受部署 sandbox 约束——插件不会绕过 harness 直接 spawn 进程。
 
+## 一眼看清
+
+![Hive 面板预览](docs/hive-panel.svg)
+
+*这个 supervisor 驱动的 Hive 标签页：泳道看板、女王对话与输入框（布局示意）。*
+
+| | |
+| --- | --- |
+| **安装** | `dsh plugin --profile desktop add dsh-hive-panel dsh-hive-runner`，或在 DSH Desktop 插件菜单里按包名添加这两个包 |
+| **支持的 profile** | `desktop`（DSH Desktop）和 CLI profile（如 `web`）；每个 DSH 宿主只跑一个 supervisor |
+| **许可证** | MIT |
+| **权限** | 派发 DSH subagent，并通过 DSH 的 shell seam 运行 Hive 命令——不在 harness 之外起进程；只作用于配置的仓库（git ref、.hive/）；仅当 shell 用 `npx` 解析缺失的 Hive CLI 时才联网 |
+| **兼容性** | DSH 0.2.2-rc.5；Node ≥ 22.19；按角色的并发上限与面板共用（需要 `dsh-hive-panel`） |
+
 ## 它做什么
 
 - 对每个已配置的仓库读取 ready 任务，每个任务派一个子智能体。
