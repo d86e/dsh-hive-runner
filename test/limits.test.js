@@ -198,3 +198,32 @@ test('runtime above cap is rejected', () => {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('rolesFor discovers roles.yaml roles and ignores legacy queue counters', () => {
+  const repo = tmpRepo();
+  const hiveDir = path.join(repo, '.hive');
+  fs.mkdirSync(hiveDir, { recursive: true });
+  fs.writeFileSync(path.join(hiveDir, 'roles.yaml'), [
+    'queen:',
+    '  prompt: .hive/roles/queen.md',
+    'coder:',
+    '  prompt: .hive/roles/coder.md',
+    'worker:',
+    '  prompt: .hive/roles/worker.md',
+    '',
+  ].join('\n'));
+  fs.writeFileSync(path.join(hiveDir, 'limits.json'), JSON.stringify({ completed: 5, inFlight: 5, queued: 5, coder: 2 }) + '\n');
+  try {
+    const limits = store();
+    const roles = limits.rolesFor(repo);
+    assert.ok(roles.includes('worker'), 'worker from roles.yaml must be listed without an explicit cap');
+    assert.ok(roles.includes('coder'));
+    assert.ok(!roles.includes('queen'), 'queen is not a dispatched worker role');
+    assert.ok(!roles.includes('completed'), 'legacy queue counters are not roles');
+    assert.ok(!roles.includes('inFlight'));
+    assert.equal(limits.limitFor(repo, 'worker'), 5);
+    assert.equal(limits.limitFor(repo, 'coder'), 2);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

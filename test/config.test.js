@@ -28,7 +28,7 @@ test('defaults match the documented supervisor configuration', () => {
   assert.equal(config.autoDiscover, false);
   assert.deepEqual(config.paused, []);
   // Five live workers per role by default.
-  assert.deepEqual(config.roleConcurrency, { coder: 5, tester: 5 });
+  assert.deepEqual(config.roleConcurrency, { coder: 5, tester: 5, worker: 5 });
   assert.deepEqual(config.roleConcurrency, DEFAULT_ROLE_CONCURRENCY);
   assert.equal(config.defaultRoleConcurrency, 5);
   assert.equal(config.defaultRoleConcurrency, DEFAULT_DEFAULT_ROLE_CONCURRENCY);
@@ -67,7 +67,7 @@ test('roleConcurrency supports global role caps and absolute-repo overrides', ()
     },
   });
   // Global caps are merged over the package default; unlisted roles stay out.
-  assert.deepEqual(config.roleConcurrency, { coder: 9, tester: 0, queen: 3 });
+  assert.deepEqual(config.roleConcurrency, { coder: 9, tester: 0, queen: 3, worker: 5 });
   assert.deepEqual(config.repoRoleConcurrency, { [OTHER]: { coder: 1, queen: 0 } });
 
   // Repo override > global role entry > defaultRoleConcurrency.
@@ -104,8 +104,8 @@ test('roleNamesForRepo merges global roles, repo override keys and observed role
   const config = resolveConfig({
     roleConcurrency: { coder: 2, [REPO]: { reviewer: 1 } },
   });
-  assert.deepEqual(roleNamesForRepo(config, REPO).sort(), ['coder', 'reviewer', 'tester']);
-  assert.deepEqual(roleNamesForRepo(config, REPO, ['queen']).sort(), ['coder', 'queen', 'reviewer', 'tester']);
+  assert.deepEqual(roleNamesForRepo(config, REPO).sort(), ['coder', 'reviewer', 'tester', 'worker']);
+  assert.deepEqual(roleNamesForRepo(config, REPO, ['queen']).sort(), ['coder', 'queen', 'reviewer', 'tester', 'worker']);
 });
 
 test('repositories and paused entries must be absolute and are de-duplicated', () => {
