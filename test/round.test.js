@@ -388,6 +388,13 @@ test('a pinned parentSession must be live', async () => {
   assert.equal(starts[0].parent.id, 'session-live');
 });
 
+test('renderPrompt tells the worker to consult matching skills before writing', () => {
+  const prompt = renderPrompt({ id: 't-1', title: 'NocoBase plugin', role: 'coder', acceptance: 'true', scope: ['plugins/a'] });
+  assert.match(prompt, /## Skills \(consult before writing\)/);
+  assert.match(prompt, /nocobase-plugin-development/);
+  assert.match(prompt, /skill tool/);
+});
+
 test('renderPrompt carries scope, acceptance and the no-done rule', () => {
   const prompt = renderPrompt({
     id: 'card-9',

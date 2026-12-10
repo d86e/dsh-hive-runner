@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.4] - 2026-12-10
+
+### Fixed
+
+- Per-role settings now list every built-in role: worker has a default cap of 5 (was only
+  coder/tester), roles declared in <repo>/.hive/roles.yaml are discovered even without an
+  explicit cap, and the legacy completed/inFlight/queued counters some old panel builds wrote
+  into .hive/limits.json are ignored instead of shown as roles.
+
 ## [2.4.3] - 2026-12-09
 
 ### Documentation
