@@ -774,7 +774,7 @@ export function apply(ctx, config = {}) {
       reviewOf: { type: 'string', description: 'add: the task id this task reviews.' },
       draft: { type: 'boolean', description: 'add: create a draft (no acceptance needed, never dispatched). Not editable afterwards.' },
       superseded: { type: 'boolean', description: 'edit: mark/unmark superseded (superseded tasks are never dispatched).' },
-      cards: {
+      tasks: {
         type: 'array',
         items: { type: 'object', additionalProperties: true, description: 'New task: { title, role?, scope?, acceptance?, after? }' },
         description: 'split: at least two fine-grained replacement tasks; each inherits the parent scope/role/priority/tags/acceptance unless overridden.',
@@ -819,7 +819,7 @@ export function apply(ctx, config = {}) {
           draft: args.draft,
         }, options);
         supervisor.wake(repo);
-        return jsonText({ ok: true, card });
+        return jsonText({ ok: true, task: card });
       }
       if (action === 'edit') {
         if (typeof args.id !== 'string') throw new Error('hive_tasks edit needs an id');
@@ -854,14 +854,16 @@ export function apply(ctx, config = {}) {
         const removeTags = Array.isArray(args.removeTags) ? args.removeTags.map((tag) => '-' + String(tag).trim()) : [];
         if (addTags.length > 0 || removeTags.length > 0) patch.tagMutations = [...addTags, ...removeTags];
         const card = await commands.edit(repo, args.id, patch, options);
-        return jsonText({ ok: true, card });
+        return jsonText({ ok: true, task: card });
       }
       if (action === 'split') {
         if (typeof args.id !== 'string') throw new Error('hive_tasks split needs an id');
-        if (!Array.isArray(args.cards) || args.cards.length < 2) {
+        if (!Array.isArray(args.tasks ?? args.cards) || (args.tasks ?? args.cards).length < 2) {
           throw new Error('hive_tasks split needs tasks: at least two fine-grained task drafts');
         }
-        return jsonText(await commands.split(repo, args.id, args.cards, { reason: args.reason, ...options }));
+        const replacements = Array.isArray(args.tasks) ? args.tasks : args.cards;
+        if (!Array.isArray(replacements) || replacements.length < 2) throw new Error('hive_tasks split needs tasks: at least two replacement tasks');
+        return jsonText(await commands.split(repo, args.id, replacements, { reason: args.reason, ...options }));
       }
       if (action === 'supersede') {
         if (typeof args.id !== 'string') throw new Error('hive_tasks supersede needs an id');
@@ -873,16 +875,16 @@ export function apply(ctx, config = {}) {
         }
         return jsonText({
           ok: true,
-          card: await commands.supersede(repo, args.id, { reason: args.reason, replacedBy: args.replacedBy }, options),
+          task: await commands.supersede(repo, args.id, { reason: args.reason, replacedBy: args.replacedBy }, options),
         });
       }
       if (action === 'reopen') {
         if (typeof args.id !== 'string') throw new Error('hive_tasks reopen needs an id');
-        return jsonText({ ok: true, card: await commands.reopen(repo, args.id, { reason: args.reason }, options) });
+        return jsonText({ ok: true, task: await commands.reopen(repo, args.id, { reason: args.reason }, options) });
       }
       if (action === 'retry') {
         if (typeof args.id !== 'string') throw new Error('hive_tasks retry needs an id');
-        return jsonText({ ok: true, card: await commands.retry(repo, args.id, options) });
+        return jsonText({ ok: true, task: await commands.retry(repo, args.id, options) });
       }
       if (action === 'rm') {
         if (typeof args.id !== 'string') throw new Error('hive_tasks rm needs an id');
@@ -911,7 +913,7 @@ export function apply(ctx, config = {}) {
     if (repo !== resolved.cwd && !supervisor.hasRepo(repo)) {
       throw new Error('repo ' + JSON.stringify(repo) + ' is not a configured Hive repository');
     }
-    const cardId = typeof review.card === 'string' ? review.card.trim() : '';
+    const cardId = typeof (review.task ?? review.card) === 'string' ? review.card.trim() : '';
     if (cardId === '') throw new Error('hive_arch_review needs task');
     const actor = typeof review.actor === 'string' && review.actor !== ''
       ? review.actor
@@ -942,7 +944,7 @@ export function apply(ctx, config = {}) {
       + 'On reject, do not delete the task: reopen it with a reason and add one or more fine-grained fix tasks.',
     parameters: {
       repo: repoParameter,
-      card: { type: 'string', description: 'Task id being reviewed (must be done).' },
+      task: { type: 'string', description: 'Task id being reviewed (must be done).' },
       verdict: { type: 'string', enum: ['pass', 'reject'], description: 'Review verdict.' },
       findings: {
         type: 'array',
@@ -952,7 +954,7 @@ export function apply(ctx, config = {}) {
       summary: { type: 'string', description: 'One-line summary of the review.' },
     },
     execute: async (args = {}, exec) => {
-      const event = await recordArchReviewHost(args.repo, args, exec);
+      const event = await recordArchReviewHost(args.repo, { ...args, card: args.task ?? args.card }, exec);
       return jsonText({ ok: true, event });
     },
   });
@@ -1281,9 +1283,9 @@ export function apply(ctx, config = {}) {
         enum: ['reopen', 'split', 'reassign', 'pause', 'abort', 'fail', 'guide', 'supersede', 'remove', 'rebuild', 'escalate'],
         description: 'What the queen decides to do.',
       },
-      card: { type: 'string', description: 'The stuck task id.' },
+      task: { type: 'string', description: 'The stuck task id.' },
       reason: { type: 'string', description: 'Required: the diagnosis, the evidence, and the guidance for the next attempt or the decision.' },
-      cards: {
+      tasks: {
         type: 'array',
         items: { type: 'object', additionalProperties: true, description: 'New task: { title, acceptance, role?, scope?, after?, priority?, tags?, goal? }' },
         description: 'split/reassign/rebuild: fine-grained replacement tasks (acceptance required in each).',
@@ -1296,7 +1298,7 @@ export function apply(ctx, config = {}) {
       const actor = actorFor(exec);
       const options = { signal: exec?.signal, session: exec?.agent?.session, agent: actor };
       const action = String(args.action ?? '');
-      const cardId = typeof args.card === 'string' ? args.card.trim() : '';
+      const cardId = typeof (args.task ?? args.card) === 'string' ? (args.task ?? args.card).trim() : '';
       if (cardId === '') throw new Error('hive_intervene needs task');
       if (typeof args.reason !== 'string' || args.reason.trim() === '') {
         throw new Error('hive_intervene needs reason: the diagnosis and the guidance');
@@ -1310,10 +1312,10 @@ export function apply(ctx, config = {}) {
       if (action === 'reopen') {
         await commands.reopen(repo, cardId, { reason: args.reason }, options);
       } else if (action === 'split') {
-        if (!Array.isArray(args.cards) || args.cards.length === 0) {
+        if (!Array.isArray(args.tasks ?? args.cards) || (args.tasks ?? args.cards).length === 0) {
           throw new Error('split needs at least two fine-grained tasks: [{ title, acceptance, ... }, ...]');
         }
-        const split = await commands.split(repo, cardId, args.cards, { reason: args.reason, ...options });
+        const split = await commands.split(repo, cardId, args.tasks ?? args.cards, { reason: args.reason, ...options });
         const created = Array.isArray(split?.cards) ? split.cards : [];
         for (const entry of created) {
           const id = entry !== null && typeof entry === 'object' && typeof entry.id === 'string'
@@ -1325,10 +1327,10 @@ export function apply(ctx, config = {}) {
         if (action === 'rebuild' && (rebuildCounts(eventsBefore).get(cardId) ?? 0) >= REBUILD_LIMIT) {
           throw new Error('task ' + cardId + ' was already rebuilt ' + String(REBUILD_LIMIT) + ' times; escalate it to a human decision instead');
         }
-        if (!Array.isArray(args.cards) || args.cards.length === 0) {
+        if (!Array.isArray(args.tasks ?? args.cards) || (args.tasks ?? args.cards).length === 0) {
           throw new Error(action + ' needs tasks: a non-empty array of { title, acceptance, ... }');
         }
-        for (const draft of args.cards) {
+        for (const draft of args.tasks ?? args.cards) {
           if (draft === null || typeof draft !== 'object') throw new Error(action + ' tasks must be objects');
           const created = await commands.add(repo, {
             title: draft.title,

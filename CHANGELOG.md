@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.5] - 2026-12-11
+
+### Fixed
+
+- The queen's tool surface and messages no longer say card: hive_arch_review/hive_intervene take
+  a task field (legacy card still accepted), tool results return task, the anomaly digest prints
+  task=<id> and repair guidance says task, and gate reasons say task. The model was echoing the
+  English word into Chinese answers as 卡/卡片; the vocabulary now stays constant.
+
 ## [2.4.4] - 2026-12-10
 
 ### Fixed

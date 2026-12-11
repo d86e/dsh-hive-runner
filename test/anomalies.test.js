@@ -66,9 +66,9 @@ test('renderDigest is bounded, carries counts and ends with the queen boundary',
   assert.match(digest, /^\[hive-runner\] supervision digest/);
   assert.match(digest, /2 pending item\(s\), 3 occurrence\(s\)/);
   assert.match(digest, /repo: \/repo/);
-  assert.match(digest, /card-timeout card=auth-1 role=coder/);
-  assert.match(digest, /heartbeat-warn card=auth-2 role=tester ×2/);
-  assert.match(digest, /Do not edit code, do not commit, do not claim or done a card\./);
+  assert.match(digest, /card-timeout task=auth-1 role=coder/);
+  assert.match(digest, /heartbeat-warn task=auth-2 role=tester ×2/);
+  assert.match(digest, /Do not edit code, do not commit, do not claim or done a task\./);
   assert.equal(renderDigest([]), '');
 });
 

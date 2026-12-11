@@ -57,8 +57,8 @@ test('the patrol turns auto-paused repositories, stalled heartbeats and overdue 
   assert.equal(result.count, 3);
   assert.equal(notifier.digests.length, 1);
   assert.match(notifier.digests[0], /auto-paused/);
-  assert.match(notifier.digests[0], /heartbeat-warn card=a-1 role=coder/);
-  assert.match(notifier.digests[0], /card-timeout card=a-2 role=tester/);
+  assert.match(notifier.digests[0], /heartbeat-warn task=a-1 role=coder/);
+  assert.match(notifier.digests[0], /card-timeout task=a-2 role=tester/);
   assert.equal(feed.pendingCount(), 0, 'delivered entries leave the pending list');
 });
 
