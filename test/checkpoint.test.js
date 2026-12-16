@@ -297,3 +297,31 @@ test('checkpoint instruction asks for a product-level review even without ready 
   assert.match(CHECKPOINT_INSTRUCTION, /没有 ready 任务/);
   assert.match(CHECKPOINT_INSTRUCTION, /下一批可执行的改进任务/);
 });
+
+test('an all-done board sends one checkpoint, then goes dormant until a new task appears', async () => {
+  const h = harness({
+    tasks: [
+      { id: 'd-1', state: 'done', title: 'one', doneAt: '2026-12-05T11:58:00.000Z' },
+      { id: 'd-2', state: 'done', title: 'two', doneAt: '2026-12-05T11:59:00.000Z' },
+    ],
+    gate: { phase: 'released', releaseReady: true },
+  });
+  await h.controller.tick();
+  assert.equal(h.messages.length, 1, 'the all-done checkpoint is delivered once');
+  assert.equal(h.controller.isDormant(REPO), true);
+  assert.match(h.messages[0], /Trigger: all-done/);
+
+  h.advance(60 * MIN);
+  await h.controller.tick();
+  assert.equal(h.messages.length, 1, 'dormant: no repeat messages after all tasks are done');
+
+  h.board.tasks.push({ id: 'd-3', state: 'pending', title: 'new goal', updatedAt: '2026-12-05T13:01:00.000Z' });
+  await h.controller.tick();
+  assert.equal(h.controller.isDormant(REPO), false, 'a new task wakes the supervisor');
+  assert.equal(h.messages.length, 1, 'a pending new task does not trigger an all-done message');
+
+  h.board.tasks[2] = { id: 'd-3', state: 'done', title: 'new goal', doneAt: '2026-12-05T13:05:00.000Z' };
+  await h.controller.tick();
+  assert.equal(h.messages.length, 2, 'all-done fires again only for the new completion');
+  assert.equal(h.controller.isDormant(REPO), true);
+});

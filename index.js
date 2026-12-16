@@ -510,6 +510,7 @@ export function apply(ctx, config = {}) {
     // same supervision digest; the file is host-level, not repository data.
     statePath: path.join(os.homedir(), '.dsh', 'hive-runner', 'supervision-state.json'),
     digestRateLimitMs: 10 * 60_000,
+    isDormant: (repo) => checkpoint !== undefined && typeof checkpoint.isDormant === 'function' && checkpoint.isDormant(repo) === true,
     // Every patrol also audits done cards for a missing architecture review.
     watchTick: () => watchController.tick(),
     queenRepoFor: (repo) => {
@@ -523,7 +524,16 @@ export function apply(ctx, config = {}) {
       } catch {
         return;
       }
+      // Progress checkpoints first: an all-done board turns the repo dormant,
+      // which silences the audits/digests below until a new task appears.
+      try {
+        await checkpoint.tick();
+        checkpoint.flushPending();
+      } catch (error) {
+        log('warn', 'checkpoint tick failed', error);
+      }
       for (const repo of repos) {
+        if (typeof checkpoint.isDormant === 'function' && checkpoint.isDormant(repo) === true) continue;
         try {
           await archReviewAudit.audit(repo);
         } catch (error) {
@@ -543,14 +553,6 @@ export function apply(ctx, config = {}) {
       // Retry the one-shot tool listing if the panel registered before the agent
       // was live (status/queenTools then contains an error until this succeeds).
       for (const queen of supervisor.queens()) inspectQueenTools(queen.sessionId);
-      // Progress checkpoints: drained/all-done/gate-advance/idle goals. Delivery
-      // is direct; failures stay pending in the checkpoint controller.
-      try {
-        await checkpoint.tick();
-        checkpoint.flushPending();
-      } catch (error) {
-        log('warn', 'checkpoint tick failed', error);
-      }
     },
     log,
   });

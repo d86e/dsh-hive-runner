@@ -348,3 +348,15 @@ test('same-repo anomalies are delivered normally', async () => {
   assert.match(notifier.digests[0], /zt-2/);
   assert.equal(feed.pendingCount(), 0);
 });
+
+test('a dormant repository sends no digest and its pending anomalies are swallowed', async () => {
+  const feed = createAnomalyFeed({ now: () => 0 });
+  feed.push({ kind: 'arch-review-missing', repo: '/repo', cardId: 'done-1', summary: 'missing review', detail: 'never reviewed' });
+  const notifier = fakeNotifier();
+  const supervisor = fakeSupervisor({ repos: [{ repo: '/repo', environmentError: 'boom', workers: [] }] });
+  const patrol = createPatrol({ supervisor, feed, notifier, isDormant: (repo) => repo === '/repo' });
+  const result = await patrol.patrol();
+  assert.equal(notifier.digests.length, 0, 'a dormant repo never wakes the queen');
+  assert.equal(feed.pending().length, 0, 'dormant anomalies are marked delivered without a digest');
+  assert.equal(result.delivered, false);
+});

@@ -9,6 +9,14 @@ iterations of the plugin before this repository was published.
 
 ## [2.4.5] - 2026-12-11
 
+### Added
+
+- All tasks done is now a dormant state: after the single all-done checkpoint is delivered the
+  supervisor sends nothing more for that repository (no periodic checkpoints, no audit digests,
+  no status pushes), and pending anomalies are swallowed. Dormancy is persisted and clears only
+  when the board signature changes (a new/reopened task, i.e. a new human goal).
+
+
 ### Fixed
 
 - The queen's tool surface and messages no longer say card: hive_arch_review/hive_intervene take
