@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.6] - 2026-12-16
+
+### Added
+
+- hive_plan: the queen hands a human goal to a background planner (军师) subagent and
+  returns immediately. One planner per repo; its brief summary is delivered back to the queen
+  as a follow-up message. Planner prompt comes from .hive/roles/planner.md (fallback built in).
+
 ## [2.4.5] - 2026-12-11
 
 ### Added

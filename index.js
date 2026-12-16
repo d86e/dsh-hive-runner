@@ -66,7 +66,8 @@ import { TaskIndexCache } from './lib/task-cache.js';
 import { createWatchController, readTargetSnapshot } from './lib/watch.js';
 import { createShellRunner } from './lib/shell.js';
 import { auditServices, probePort, serviceStatus } from './lib/services.js';
-import { createRoundRunner } from './lib/round.js';
+import { createRoundRunner, workerOutput } from './lib/round.js';
+import { createPlanner, plannerPrompt } from './lib/planner.js';
 import { readRunRecord } from './lib/runs.js';
 import { HiveSupervisor } from './lib/supervisor.js';
 
@@ -339,6 +340,26 @@ export function apply(ctx, config = {}) {
   const notifier = createQueenNotifier({
     ctx,
     resolveSessionId: (repo) => supervisor.queenFor(repo),
+    log,
+  });
+  const planner = createPlanner({
+    startPlanner: async ({ repo, goal, parent, signal }) => {
+      const service = ctx.get('subagents');
+      if (service === undefined || typeof service.startActivation !== 'function') {
+        throw new Error('ctx.subagents is unavailable; the planner cannot start');
+      }
+      return service.startActivation({
+        provider: resolved.provider,
+        label: 'hive:planner',
+        prompt: [{ type: 'text', text: plannerPrompt(repo, goal) }],
+        cwd: repo,
+        parent,
+        delivery: 'caller',
+        signal,
+      });
+    },
+    deliver: (repo, body) => notifier.deliver(body, repo),
+    outputOf: (outcome, fallback) => workerOutput(outcome, fallback),
     log,
   });
   // hive_ops uses the same sandboxed shell seam as the rest of the plugin.
@@ -716,6 +737,35 @@ export function apply(ctx, config = {}) {
     },
   });
 
+  registerTextTool({
+    name: 'hive_plan',
+    description:
+      'Hand the human goal to the background 军师 (planner) and return immediately. Call it right after your one-sentence reply to the human. '
+      + 'The planner reads the board/skills in its own subagent session, writes the task tree, then its summary comes back as a follow-up message you relay in plain language. '
+      + 'Do not split tasks or wait for the planner yourself in the panel.',
+    parameters: {
+      repo: repoParameter,
+      goal: { type: 'string', description: 'The human goal, verbatim.' },
+    },
+    execute: async (args = {}, exec = {}) => {
+      const repo = repoOf(args);
+      const goal = typeof args.goal === 'string' ? args.goal.trim() : '';
+      if (goal === '') throw new Error('hive_plan needs a goal');
+      const session = exec?.agent?.session;
+      const cwd = resolveQueenBoundaryCwd(exec?.agent, session);
+      let queen = false;
+      try {
+        queen = supervisor.isQueenSession(session?.id)
+          || (typeof cwd === 'string' && cwd !== '' && hasQueenRole(cwd));
+      } catch {
+        queen = false;
+      }
+      if (!queen) throw new Error('hive_plan 仅女王可用');
+      if (exec?.agent === undefined) throw new Error('hive_plan needs the live queen agent');
+      const result = await planner.plan({ repo, goal, parent: exec.agent });
+      return jsonText(result);
+    },
+  });
   registerTextTool({
     name: 'hive_board',
     description: 'Show which agents are on the Hive board right now in one repository.',
