@@ -62,7 +62,7 @@ import { createQueenHiveScopeEnforcer } from './lib/queen-scope.js';
 import { loadOpsPolicy, OPS_ACTIONS, opsDeniedEvent, planOpsAction, runOpsCommand } from './lib/ops.js';
 import { stablePage } from './lib/pagination.js';
 import { selectQueenModel } from './lib/queen-model.js';
-import { TaskIndexCache } from './lib/task-cache.js';
+import { TaskIndexCache, readyCacheKey } from './lib/task-cache.js';
 import { createWatchController, readTargetSnapshot } from './lib/watch.js';
 import { createShellRunner } from './lib/shell.js';
 import { auditServices, probePort, serviceStatus } from './lib/services.js';
@@ -123,7 +123,24 @@ export function apply(ctx, config = {}) {
     load: (repo, options) => commands.list(repo, {}, options),
   });
   const readyCache = new TaskIndexCache({
-    readSha: (repo) => taskIndexCache.readSha(repo),
+    readSha: async (repo) => {
+      const tasksSha = await taskIndexCache.readSha(repo);
+      if (typeof tasksSha !== 'string' || tasksSha === '') return tasksSha;
+      let modeSha = '';
+      try {
+        modeSha = String(await commands.gitRead(repo, ['rev-parse', '--verify', 'refs/hive/v1/mode'])).trim();
+      } catch {
+        modeSha = '';
+      }
+      let capSignature = '';
+      try {
+        capSignature = limits.rolesFor(repo).sort()
+          .map((role) => role + '=' + String(limits.capFor(repo, role))).join(',');
+      } catch {
+        capSignature = '';
+      }
+      return readyCacheKey(tasksSha, modeSha, capSignature);
+    },
     load: (repo, options) => runner.listReady(repo, options),
   });
   const limits = new RepoLimits({

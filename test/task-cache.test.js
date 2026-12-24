@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { TaskIndexCache } from '../lib/task-cache.js';
+import { TaskIndexCache, readyCacheKey } from '../lib/task-cache.js';
 
 test('task index cache reuses one load per ref SHA and invalidates on SHA change', async () => {
   let sha = 'sha-a';
@@ -40,4 +40,13 @@ test('an unreadable git ref falls back to the loader', async () => {
   const tasks = await cache.get('/repo');
   assert.equal(tasks.length, 1);
   assert.equal(loads, 1);
+});
+
+
+test('the ready cache key changes when freeze mode or role caps change', () => {
+  assert.equal(readyCacheKey(null, '', ''), null);
+  const base = readyCacheKey('tasks-sha', 'mode-a', 'coder=5,tester=5,worker=5');
+  assert.notEqual(readyCacheKey('tasks-sha', 'mode-b', 'coder=5,tester=5,worker=5'), base);
+  assert.notEqual(readyCacheKey('tasks-sha', 'mode-a', 'coder=0,tester=5,worker=5'), base);
+  assert.equal(readyCacheKey('tasks-sha', 'mode-a', 'coder=5,tester=5,worker=5'), base);
 });

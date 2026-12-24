@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.7] - 2026-12-24
+
+### Fixed
+
+- Ready-list cache is keyed by tasks sha + mode sha + role-cap signature. Before it was keyed
+  only by the tasks ref, so a ready list computed while freeze (empty) stayed cached after
+  hive mode free and no worker was dispatched until the tasks ref changed.
+
 ## [2.4.6] - 2026-12-16
 
 ### Added
