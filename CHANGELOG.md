@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.8] - 2026-12-24
+
+### Changed
+
+- heartbeat-warn ("no commit for N minutes") is no longer delivered to the queen as an
+  anomaly digest; workers may read/plan for several minutes before their first commit.
+  The worker.heartbeat field stays visible in hive_supervisor_status for diagnostics.
+
 ## [2.4.7] - 2026-12-24
 
 ### Fixed
