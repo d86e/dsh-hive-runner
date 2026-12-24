@@ -54,10 +54,10 @@ test('the patrol turns auto-paused repositories, stalled heartbeats and overdue 
   const patrol = createPatrol({ supervisor, feed, notifier, now: () => now, compact: false });
   const result = await patrol.patrol();
   assert.equal(result.delivered, true);
-  assert.equal(result.count, 3);
+  assert.equal(result.count, 2);
   assert.equal(notifier.digests.length, 1);
   assert.match(notifier.digests[0], /auto-paused/);
-  assert.match(notifier.digests[0], /heartbeat-warn task=a-1 role=coder/);
+  assert.doesNotMatch(notifier.digests[0], /heartbeat-warn/);
   assert.match(notifier.digests[0], /card-timeout task=a-2 role=tester/);
   assert.equal(feed.pendingCount(), 0, 'delivered entries leave the pending list');
 });
@@ -359,4 +359,15 @@ test('a dormant repository sends no digest and its pending anomalies are swallow
   assert.equal(notifier.digests.length, 0, 'a dormant repo never wakes the queen');
   assert.equal(feed.pending().length, 0, 'dormant anomalies are marked delivered without a digest');
   assert.equal(result.delivered, false);
+});
+
+test('heartbeat hints and boundary overreach never wake the queen', async () => {
+  const feed = createAnomalyFeed({ now: () => 0 });
+  feed.push({ kind: 'heartbeat-warn', repo: '/repo', cardId: 'a-1' });
+  feed.push({ kind: 'queen-boundary-violation', repo: '/repo', cardId: null, summary: 'blocked bash', detail: 'queen called bash' });
+  const notifier = fakeNotifier();
+  const patrol = createPatrol({ supervisor: fakeSupervisor({ repos: [] }), feed, notifier });
+  await patrol.patrol();
+  assert.equal(notifier.digests.length, 0);
+  assert.equal(feed.pending().length, 0);
 });
