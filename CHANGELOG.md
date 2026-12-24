@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Version 0.6.0 is the first public snapshot; 0.1.0-0.5.0 were local development
 iterations of the plugin before this repository was published.
 
+## [2.4.9] - 2026-12-24
+
+### Changed
+
+- Worker subagent labels now use the task title (trimmed to 36 chars) instead of the task id,
+  matching the Hive panel. The id remains the fallback for untitled tasks and is still used
+  in prompts, events and run records.
+
 ## [2.4.8] - 2026-12-24
 
 ### Changed

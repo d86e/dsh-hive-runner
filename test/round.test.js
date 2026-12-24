@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createRoundRunner, limitLessons, PROMPT_LIMITS, renderPrompt, RoundError, selectPromptLessons } from '../lib/round.js';
+import { createRoundRunner, limitLessons, PROMPT_LIMITS, renderPrompt, RoundError, selectPromptLessons, subagentLabel } from '../lib/round.js';
 
 /** Most tests stub the merge-on-commit pre-commit check; hook tests use the real one. */
 function makeRunner(options) {
@@ -2071,4 +2071,11 @@ test('the runner claims a round in one claim-many call with per-id results', asy
   const call = calls.filter(([name]) => name === 'claimMany');
   assert.equal(call.length, 1);
   assert.deepEqual(call[0][2], ['c1', 'c2', 'c3']);
+});
+
+
+test('a worker subagent label shows the task title instead of its id', () => {
+  assert.equal(subagentLabel({ title: '记录短视频模块架构决策' }, 'task-22e5'), 'hive:记录短视频模块架构决策');
+  assert.equal(subagentLabel({ title: '' }, 'task-22e5'), 'hive:task-22e5');
+  assert.ok(subagentLabel({ title: 'x'.repeat(80) }, 'id').length <= 42);
 });
